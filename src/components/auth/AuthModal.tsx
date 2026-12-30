@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { AlertCircle, CheckCircle2, ShieldCheck, Sparkles, X } from 'lucide-react';
+import { AlertCircle, CheckCircle2, ShieldCheck, X } from 'lucide-react';
 import { useAuth } from '../../hooks/authContext';
 import { APP_NAME } from '../../lib/constants';
 
@@ -132,9 +132,11 @@ export function AuthModal() {
         </button>
 
         <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-accent text-white">
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
-          </span>
+          <img
+            src="/campusgenie-icon.png"
+            alt=""
+            className="h-10 w-10 shrink-0 rounded-xl bg-white/95 object-contain p-0.5 shadow-xs"
+          />
           <div>
             <h2 id="auth-modal-title" className="text-lg font-semibold text-ink">
               {isSignUp ? `Join ${APP_NAME}` : `Sign in to ${APP_NAME}`}

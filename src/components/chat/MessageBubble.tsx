@@ -6,7 +6,6 @@ import {
   Info,
   Languages,
   Loader2,
-  Sparkles,
   ThumbsDown,
   ThumbsUp,
 } from 'lucide-react';
@@ -128,7 +127,11 @@ export function MessageBubble({
         ) : isImageAnswer ? (
           <ImageIcon className="h-4 w-4" />
         ) : (
-          <Sparkles className="h-4 w-4" />
+          <img
+            src="/campusgenie-icon.png"
+            alt=""
+            className="h-7 w-7 rounded-lg bg-white/95 object-contain p-0.5"
+          />
         )}
       </div>
 

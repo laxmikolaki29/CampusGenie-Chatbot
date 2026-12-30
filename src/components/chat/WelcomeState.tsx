@@ -1,4 +1,4 @@
-import { FileCheck2, ShieldCheck, Sparkles } from 'lucide-react';
+import { FileCheck2, ShieldCheck } from 'lucide-react';
 import { STARTER_PROMPTS } from '../../lib/constants';
 
 interface WelcomeStateProps {
@@ -9,8 +9,12 @@ interface WelcomeStateProps {
 export function WelcomeState({ onSelectPrompt, isTemporaryChat }: WelcomeStateProps) {
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center px-4 py-10 sm:px-6">
-      <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-accent-soft text-accent shadow-xs">
-        <Sparkles className="h-6 w-6" aria-hidden="true" />
+      <div className="flex items-center justify-center rounded-2xl px-4 py-1 dark:bg-white/95 dark:px-5 dark:py-2.5 dark:shadow-md">
+        <img
+          src="/campusgenie-logo.png"
+          alt="CampusGenie — Ask, Learn, Achieve"
+          className="h-28 w-auto object-contain sm:h-36"
+        />
       </div>
 
       <h1 className="mt-5 text-center text-2xl font-semibold tracking-tight text-ink sm:text-3xl">

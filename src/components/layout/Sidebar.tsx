@@ -13,7 +13,6 @@ import {
   Moon,
   Settings,
   ShieldCheck,
-  Sparkles,
   Sun,
   Trash2,
   X,
@@ -93,9 +92,11 @@ export function Sidebar({
           className="flex items-center gap-2.5 rounded-lg px-1.5 py-1 text-left transition hover:bg-sidebar-hover"
           aria-label="CampusGenie Home"
         >
-          <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-accent text-white shadow-sm">
-            <Sparkles className="h-4 w-4" aria-hidden="true" />
-          </span>
+          <img
+            src="/campusgenie-icon.png"
+            alt=""
+            className="h-8 w-8 shrink-0 rounded-lg bg-white/90 object-contain p-0.5 shadow-xs dark:bg-white/95"
+          />
           <span className="text-[15px] font-semibold tracking-tight text-ink">
             {APP_NAME}
           </span>
