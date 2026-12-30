@@ -179,11 +179,29 @@ export function MessageBubble({
       </div>
 
       <div className="min-w-0 flex-1 space-y-2.5">
-        {/* Source kind pill (image vision vs document RAG) */}
-        {canShowActions && isImageAnswer && (
+        {/* Source kind / answering mode label on every AI response */}
+        {!isSystemNotice && isImageAnswer && (
           <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/25 bg-accent-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-accent">
             <ImageIcon className="h-3 w-3" aria-hidden="true" />
             Image analysis
+          </span>
+        )}
+        {!isSystemNotice && !isImageAnswer && (
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
+              message.mode === 'closed-book'
+                ? 'border-violet-500/30 bg-violet-500/10 text-violet-700 dark:text-violet-300'
+                : 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300'
+            }`}
+          >
+            <span aria-hidden="true">
+              {message.mode === 'closed-book' ? '🧠' : '📚'}
+            </span>
+            <span>
+              {message.mode === 'closed-book'
+                ? 'Answered using General AI Knowledge (Closed-Book)'
+                : 'Answered using College Knowledge (RAG)'}
+            </span>
           </span>
         )}
 
@@ -216,8 +234,22 @@ export function MessageBubble({
           )}
         </div>
 
-        {/* Verified DB citations stay completely untouched even after translation */}
-        {hasCitations && (
+        {/* Helpful guidance below RAG not-found exact fallback string */}
+        {!isSystemNotice &&
+          !isImageAnswer &&
+          message.mode !== 'closed-book' &&
+          message.status === 'not_found' && (
+            <p className="text-xs text-ink-muted">
+              Please contact the college administration for confirmation, or switch to{' '}
+              <span className="font-medium text-violet-700 dark:text-violet-300">
+                General AI Mode (Closed-Book)
+              </span>{' '}
+              for non-college conceptual questions.
+            </p>
+          )}
+
+        {/* Verified DB citations stay completely untouched even after translation (never shown for Closed-Book) */}
+        {hasCitations && message.mode !== 'closed-book' && (
           <div className="space-y-1.5 pt-1">
             <p className="text-[11px] font-medium uppercase tracking-wider text-ink-subtle">
               Sources ({message.citations?.length})

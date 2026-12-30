@@ -82,8 +82,8 @@ test('migration 0008 enforces lock_timeout, NOT VALID/VALIDATE, FK index, and an
   assert.match(sql, /revoke\s+all\s+on\s+table\s+public\.study_tests\s+from\s+public,\s*anon,\s*authenticated/i);
 });
 
-test('paired rollback scripts exist for migrations 0004 through 0009 outside migrations dir', () => {
-  for (const num of ['0004', '0005', '0006', '0007', '0008', '0009']) {
+test('paired rollback scripts exist for migrations 0004 through 0010 outside migrations dir', () => {
+  for (const num of ['0004', '0005', '0006', '0007', '0008', '0009', '0010']) {
     const downPath = path.join(ROLLBACKS_DIR, `${num}_down.sql`);
     assert.equal(fs.existsSync(downPath), true, `Missing rollback script: ${downPath}`);
     const content = fs.readFileSync(downPath, 'utf8');
@@ -92,13 +92,13 @@ test('paired rollback scripts exist for migrations 0004 through 0009 outside mig
 });
 
 test('usage_logs request_type values match _shared/auth.ts union', () => {
-  const m0008 = fs.readFileSync(
-    path.join(MIGRATIONS_DIR, '0008_migration_hardening_indexes.sql'),
+  const m0010 = fs.readFileSync(
+    path.join(MIGRATIONS_DIR, '0010_dual_mode_chat.sql'),
     'utf8',
   );
   const authTs = fs.readFileSync(path.resolve('supabase/functions/_shared/auth.ts'), 'utf8');
-  for (const reqType of ['chat', 'embed', 'planner', 'translate', 'upload', 'image', 'study', 'pyq']) {
-    assert.match(m0008, new RegExp(`'${reqType}'`), `0008 missing usage_logs type '${reqType}'`);
+  for (const reqType of ['chat', 'closed_book_chat', 'embed', 'planner', 'translate', 'upload', 'image', 'study', 'pyq']) {
+    assert.match(m0010, new RegExp(`'${reqType}'`), `0010 missing usage_logs type '${reqType}'`);
     assert.match(authTs, new RegExp(`'${reqType}'`), `auth.ts missing usage_logs type '${reqType}'`);
   }
 });

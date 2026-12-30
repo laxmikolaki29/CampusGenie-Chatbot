@@ -9,6 +9,7 @@ export interface Citation {
 }
 
 export type MessageSourceType = 'rag' | 'image';
+export type ChatMode = 'rag' | 'closed-book';
 
 export interface ChatMessage {
   id: string;
@@ -17,6 +18,7 @@ export interface ChatMessage {
   content: string;
   status?: AnswerStatus;
   sourceType?: MessageSourceType;
+  mode?: ChatMode;
   citations?: Citation[];
   imageId?: string | null;
   imageName?: string | null;
@@ -41,6 +43,7 @@ export interface RetrievalScope {
 export interface ChatRequest {
   conversationId?: string;
   message: string;
+  mode?: ChatMode;
   selectedDocumentIds?: string[];
   languagePreference?: string;
   temporaryChat?: boolean;

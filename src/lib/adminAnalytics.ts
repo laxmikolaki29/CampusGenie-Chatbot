@@ -196,6 +196,7 @@ export function normalizeRoleComparison(roles: RoleUsagePoint[]): RoleUsagePoint
 export function formatRequestTypeLabel(type: string): string {
   const map: Record<string, string> = {
     chat: 'RAG Chat',
+    closed_book_chat: 'General AI (Closed-Book)',
     image: 'Image Analysis',
     study: 'Smart Study',
     pyq: 'Smart PYQ',

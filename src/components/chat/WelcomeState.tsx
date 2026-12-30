@@ -1,12 +1,41 @@
 import { FileCheck2, ShieldCheck } from 'lucide-react';
 import { STARTER_PROMPTS } from '../../lib/constants';
+import type { ChatMode } from '../../types/chat';
+import { ModeSelector } from './ModeSelector';
 
 interface WelcomeStateProps {
   onSelectPrompt: (prompt: string) => void;
   isTemporaryChat: boolean;
+  chatMode: ChatMode;
+  onChatModeChange: (mode: ChatMode) => void;
 }
 
-export function WelcomeState({ onSelectPrompt, isTemporaryChat }: WelcomeStateProps) {
+const GENERAL_STARTER_PROMPTS = [
+  {
+    title: 'Explain a programming concept',
+    prompt: 'Explain the difference between HTML and CSS with a simple example.',
+  },
+  {
+    title: 'Learn JavaScript fundamentals',
+    prompt: 'Explain JavaScript closures with a beginner-friendly code example.',
+  },
+  {
+    title: 'Understand CS concepts',
+    prompt: 'What is the difference between a process and a thread in operating systems?',
+  },
+  {
+    title: 'Quick Python practice',
+    prompt: 'Explain how Python list comprehensions work with 2 short examples.',
+  },
+] as const;
+
+export function WelcomeState({
+  onSelectPrompt,
+  isTemporaryChat,
+  chatMode,
+  onChatModeChange,
+}: WelcomeStateProps) {
+  const prompts = chatMode === 'closed-book' ? GENERAL_STARTER_PROMPTS : STARTER_PROMPTS;
   return (
     <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center px-4 py-10 sm:px-6">
       <div className="flex items-center justify-center rounded-2xl px-4 py-1 dark:bg-white/95 dark:px-5 dark:py-2.5 dark:shadow-md">
@@ -38,8 +67,14 @@ export function WelcomeState({ onSelectPrompt, isTemporaryChat }: WelcomeStatePr
         </span>
       </div>
 
-      <div className="mt-8 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
-        {STARTER_PROMPTS.map((item) => (
+      <ModeSelector
+        mode={chatMode}
+        onChange={onChatModeChange}
+        variant="cards"
+      />
+
+      <div className="mt-6 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
+        {prompts.map((item) => (
           <button
             key={item.title}
             type="button"

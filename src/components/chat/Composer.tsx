@@ -11,11 +11,12 @@ import {
   Paperclip,
   X,
 } from 'lucide-react';
-import type { RetrievalScope, RetrievalScopeMode } from '../../types/chat';
+import type { ChatMode, RetrievalScope, RetrievalScopeMode } from '../../types/chat';
 import type { DocumentRecord } from '../../types/database';
 import { useSpeechInput } from '../../hooks/useSpeechInput';
 import { validateImageFile, type ValidatedImageInfo } from '../../lib/imageValidation';
 import { formatFileSize } from '../../lib/fileValidation';
+import { ModeSelector } from './ModeSelector';
 
 export interface SelectedChatImage {
   file: File;
@@ -25,6 +26,8 @@ export interface SelectedChatImage {
 
 interface ComposerProps {
   onSend: (message: string, image?: SelectedChatImage | null) => void;
+  chatMode: ChatMode;
+  onChatModeChange: (mode: ChatMode) => void;
   scope: RetrievalScope;
   onScopeChange: (scope: RetrievalScope) => void;
   availableDocuments?: DocumentRecord[];
@@ -57,6 +60,8 @@ const SCOPE_OPTIONS: {
 
 export function Composer({
   onSend,
+  chatMode,
+  onChatModeChange,
   scope,
   onScopeChange,
   availableDocuments = [],
@@ -191,6 +196,15 @@ export function Composer({
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 pb-4 pt-2 sm:px-6">
+      {!selectedImage && (
+        <ModeSelector
+          mode={chatMode}
+          onChange={onChatModeChange}
+          variant="compact"
+          disabled={disabled}
+        />
+      )}
+
       {imageError && (
         <div
           role="alert"
@@ -277,9 +291,11 @@ export function Composer({
           placeholder={
             selectedImage
               ? 'Ask about this image (or send without a question to extract text)...'
-              : isTemporaryChat
-                ? 'Ask in temporary chat (not saved)...'
-                : 'Ask about your documents or upload a notice, timetable, or note image...'
+              : chatMode === 'closed-book'
+                ? 'Ask a general question, programming concept, or academic topic (General AI Mode)...'
+                : isTemporaryChat
+                  ? 'Ask in temporary chat (not saved)...'
+                  : 'Ask about your official college documents (College Knowledge Mode)...'
           }
           className="block max-h-[180px] w-full resize-none bg-transparent px-4 pb-2 pt-3.5 text-[15px] leading-relaxed text-ink placeholder:text-ink-subtle focus:outline-none disabled:opacity-60"
         />
@@ -319,7 +335,7 @@ export function Composer({
             </button>
 
             {/* Scope selector (only shown when asking document RAG questions) */}
-            {!selectedImage && (
+            {!selectedImage && chatMode === 'rag' && (
               <div className="relative" ref={scopeMenuRef}>
                 <button
                   type="button"
@@ -471,7 +487,9 @@ export function Composer({
       </div>
 
       <p className="mt-2 text-center text-[11px] text-ink-subtle">
-        Document Q&amp;A uses your authorized RAG library. Uploaded images use private Gemini Vision analysis. Translation runs 100% locally on your device.
+        {chatMode === 'closed-book'
+          ? 'General AI Mode uses pretrained Gemini knowledge only — college documents are NOT searched.'
+          : 'College Knowledge Mode uses authorized RAG documents with citations. Translation runs 100% locally on your device.'}
       </p>
     </div>
   );

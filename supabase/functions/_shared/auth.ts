@@ -62,7 +62,7 @@ export async function logUsage(
   adminClient: SupabaseClient,
   params: {
     userId: string;
-    requestType: 'chat' | 'embed' | 'planner' | 'translate' | 'upload' | 'image' | 'study' | 'pyq';
+    requestType: 'chat' | 'closed_book_chat' | 'embed' | 'planner' | 'translate' | 'upload' | 'image' | 'study' | 'pyq';
     inputTokens: number;
     outputTokens: number;
   },
@@ -116,7 +116,7 @@ export async function readBoundedJson<T>(req: Request, maxBytes = 65536): Promis
 export async function checkRateLimit(
   adminClient: SupabaseClient,
   userId: string,
-  requestType: 'chat' | 'upload' | 'embed' | 'planner' | 'translate' | 'image' | 'study' | 'pyq',
+  requestType: 'chat' | 'closed_book_chat' | 'upload' | 'embed' | 'planner' | 'translate' | 'image' | 'study' | 'pyq',
   maxPerWindow: number,
   windowMinutes = 10,
 ): Promise<void> {

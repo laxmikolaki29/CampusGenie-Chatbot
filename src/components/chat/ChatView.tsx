@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import type {
   ChatMessage,
+  ChatMode,
   Citation,
   RetrievalScope,
 } from '../../types/chat';
@@ -38,6 +39,8 @@ interface ChatViewProps {
   messages: ChatMessage[];
   isTemporaryChat: boolean;
   onToggleTemporaryChat: () => void;
+  chatMode: ChatMode;
+  onChatModeChange: (mode: ChatMode) => void;
   scope: RetrievalScope;
   onScopeChange: (scope: RetrievalScope) => void;
   availableDocuments?: DocumentRecord[];
@@ -72,6 +75,8 @@ export function ChatView({
   messages,
   isTemporaryChat,
   onToggleTemporaryChat,
+  chatMode,
+  onChatModeChange,
   scope,
   onScopeChange,
   availableDocuments,
@@ -429,6 +434,8 @@ export function ChatView({
           <WelcomeState
             onSelectPrompt={(prompt) => onSendMessage(prompt)}
             isTemporaryChat={isTemporaryChat}
+            chatMode={chatMode}
+            onChatModeChange={onChatModeChange}
           />
         ) : (
           <div className="mx-auto w-full max-w-3xl flex-1 space-y-6 px-4 py-6 sm:px-6">
@@ -470,6 +477,8 @@ export function ChatView({
       <div className="shrink-0 bg-surface">
         <Composer
           onSend={onSendMessage}
+          chatMode={chatMode}
+          onChatModeChange={onChatModeChange}
           scope={scope}
           onScopeChange={onScopeChange}
           availableDocuments={availableDocuments}

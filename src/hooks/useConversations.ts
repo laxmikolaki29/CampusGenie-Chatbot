@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { getSupabaseClient } from '../lib/supabaseClient';
 import { useAuth } from './authContext';
-import type { AnswerStatus, ChatMessage, Citation, ConversationSummary } from '../types/chat';
+import type {
+  AnswerStatus,
+  ChatMessage,
+  ChatMode,
+  Citation,
+  ConversationSummary,
+} from '../types/chat';
 
 export function useConversations() {
   const supabase = getSupabaseClient();
@@ -51,17 +57,32 @@ export function useConversations() {
     async (conversationId: string): Promise<ChatMessage[]> => {
       if (!supabase || !user) return [];
 
-      const { data, error } = await supabase
+      let rows: Array<Record<string, unknown>> | null = null;
+      const primary = await supabase
         .from('chat_messages')
-        .select('id, conversation_id, role, content, status, citations, image_id, created_at')
+        .select('id, conversation_id, role, content, status, mode, citations, image_id, created_at')
         .eq('conversation_id', conversationId)
         .eq('user_id', user.id)
         .order('created_at', { ascending: true });
 
-      if (error || !data) return [];
+      if (primary.error && primary.error.code === '42703') {
+        // Backwards compatibility if migration 0010 hasn't been run live yet
+        const fallback = await supabase
+          .from('chat_messages')
+          .select('id, conversation_id, role, content, status, citations, image_id, created_at')
+          .eq('conversation_id', conversationId)
+          .eq('user_id', user.id)
+          .order('created_at', { ascending: true });
+        if (fallback.error || !fallback.data) return [];
+        rows = fallback.data as Array<Record<string, unknown>>;
+      } else {
+        if (primary.error || !primary.data) return [];
+        rows = primary.data as Array<Record<string, unknown>>;
+      }
 
-      return data.map((row) => {
+      return rows.map((row) => {
         const imageId = (row.image_id as string | null) ?? null;
+        const mode: ChatMode = row.mode === 'closed-book' ? 'closed-book' : 'rag';
         return {
           id: row.id as string,
           conversationId: row.conversation_id as string,
@@ -69,6 +90,7 @@ export function useConversations() {
           content: row.content as string,
           status: (row.status as AnswerStatus | null) ?? undefined,
           sourceType: imageId ? 'image' : 'rag',
+          mode,
           citations: Array.isArray(row.citations) ? (row.citations as Citation[]) : [],
           imageId,
           createdAt: row.created_at as string,

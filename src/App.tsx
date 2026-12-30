@@ -20,6 +20,7 @@ import type { SelectedChatImage } from './components/chat/Composer';
 import type {
   AnswerStatus,
   ChatMessage,
+  ChatMode,
   Citation,
   RetrievalScope,
 } from './types/chat';
@@ -101,6 +102,7 @@ function AppContent() {
   } | null>(null);
   const [appToast, setAppToast] = useState<string | null>(null);
   const [language, setLanguage] = useState('auto');
+  const [chatMode, setChatMode] = useState<ChatMode>('rag');
   const [scope, setScope] = useState<RetrievalScope>({
     mode: 'all_permitted',
     selectedDocumentIds: [],
@@ -380,10 +382,12 @@ function AppContent() {
     const supabase = getSupabaseClient();
     const convId = activeConversationId ?? 'local-draft';
 
+    const activeMode: ChatMode = chatMode;
     const userMsg: ChatMessage = {
       id: makeId(),
       conversationId: convId,
       role: 'user',
+      mode: activeMode,
       content,
       createdAt: new Date().toISOString(),
     };
@@ -397,9 +401,10 @@ function AppContent() {
           conversationId: convId,
           role: 'assistant',
           status: 'system_notice',
+          mode: activeMode,
           content: !supabase
-            ? 'The backend connection is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local and deploy the Edge Functions to enable grounded answers.'
-            : 'Please sign in to ask questions grounded in your authorized documents.',
+            ? 'The backend connection is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local and deploy the Edge Functions to enable answers.'
+            : 'Please sign in to ask questions in College Knowledge or General AI Mode.',
           createdAt: new Date().toISOString(),
         },
       ]);
@@ -407,14 +412,21 @@ function AppContent() {
     }
 
     setIsSending(true);
-    setLoadingLabel('Searching authorized documents...');
+    setLoadingLabel(
+      activeMode === 'closed-book'
+        ? 'Generating response using General AI Mode...'
+        : 'Searching authorized documents...',
+    );
     try {
       const selectedDocumentIds =
-        scope.mode === 'selected' ? scope.selectedDocumentIds : [];
+        activeMode === 'rag' && scope.mode === 'selected'
+          ? scope.selectedDocumentIds
+          : [];
 
       const { data, error } = await supabase.functions.invoke<{
         conversationId?: string | null;
         messageId?: string | null;
+        mode?: ChatMode;
         answer?: string;
         status?: Exclude<AnswerStatus, 'system_notice'>;
         citations?: Citation[];
@@ -423,8 +435,9 @@ function AppContent() {
         body: {
           conversationId: isTemporaryChat ? null : activeConversationId,
           message: content,
+          mode: activeMode,
           selectedDocumentIds,
-          privateOnly: scope.mode === 'private_only',
+          privateOnly: activeMode === 'rag' && scope.mode === 'private_only',
           languagePreference: language,
           temporaryChat: isTemporaryChat,
           tempSessionToken,
@@ -433,6 +446,16 @@ function AppContent() {
       });
 
       if (error || !data || data.error) {
+        let errText = data?.error || error?.message || '';
+        const errObj = error as { name?: string; context?: Response } | null;
+        if (errObj?.name === 'FunctionsHttpError' && errObj.context) {
+          try {
+            const parsed = (await errObj.context.clone().json()) as { error?: string };
+            if (parsed?.error) errText = parsed.error;
+          } catch {
+            // Keep default below
+          }
+        }
         setMessages((prev) => [
           ...prev,
           {
@@ -440,10 +463,10 @@ function AppContent() {
             conversationId: convId,
             role: 'assistant',
             status: 'system_notice',
+            mode: activeMode,
             content:
-              data?.error ||
-              error?.message ||
-              'Unable to reach the chat service right now. Please confirm database migrations and Edge Functions are deployed.',
+              errText ||
+              'Unable to reach the chat service right now. Your selected mode was not changed — please retry.',
             createdAt: new Date().toISOString(),
           },
         ]);
@@ -457,6 +480,8 @@ function AppContent() {
 
       const assistantMsgId = data.messageId ?? makeId();
       const assistantAnswer = data.answer ?? '';
+      const resolvedMode: ChatMode =
+        data.mode === 'closed-book' ? 'closed-book' : activeMode;
 
       setMessages((prev) => [
         ...prev,
@@ -466,8 +491,14 @@ function AppContent() {
           role: 'assistant',
           status: data.status ?? 'not_found',
           sourceType: 'rag',
+          mode: resolvedMode,
           content: assistantAnswer,
-          citations: Array.isArray(data.citations) ? data.citations : [],
+          citations:
+            resolvedMode === 'closed-book'
+              ? []
+              : Array.isArray(data.citations)
+                ? data.citations
+                : [],
           createdAt: new Date().toISOString(),
         },
       ]);
@@ -654,6 +685,8 @@ function AppContent() {
                   messages={messages}
                   isTemporaryChat={isTemporaryChat}
                   onToggleTemporaryChat={handleToggleTemporaryChat}
+                  chatMode={chatMode}
+                  onChatModeChange={setChatMode}
                   scope={scope}
                   onScopeChange={setScope}
                   availableDocuments={availableDocuments}
@@ -693,6 +726,8 @@ function AppContent() {
                     messages={messages}
                     isTemporaryChat={isTemporaryChat}
                     onToggleTemporaryChat={handleToggleTemporaryChat}
+                    chatMode={chatMode}
+                    onChatModeChange={setChatMode}
                     scope={scope}
                     onScopeChange={setScope}
                     availableDocuments={availableDocuments}

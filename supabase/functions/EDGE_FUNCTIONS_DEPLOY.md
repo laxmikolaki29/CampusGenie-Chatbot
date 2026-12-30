@@ -16,6 +16,7 @@ Run migrations in order in **Supabase Dashboard → SQL Editor**:
 7. `supabase/migrations/0007_smart_pyq_analyzer.sql` *(owner-only `pyq_practice_attempts` RLS, `usage_logs` `'pyq'` type)*
 8. `supabase/migrations/0008_migration_hardening_indexes.sql` *(forward-only safety hardening: `lock_timeout`/`statement_timeout`, `NOT VALID` + `VALIDATE CONSTRAINT`, FK & pending-review partial indexes, explicit table `REVOKE` from `public, anon`)*
 9. `supabase/migrations/0009_admin_usage_analytics_rpc.sql` *(admin-only aggregate analytics RPC `get_admin_usage_analytics` reusing `usage_logs`, `user_roles`, and `documents` — zero private content)*
+10. `supabase/migrations/0010_dual_mode_chat.sql` *(adds `chat_messages.mode` CHECK `('rag', 'closed-book')` and `'closed_book_chat'` usage tracking)*
 
 Then run `supabase/tests/rls_isolation_test.sql` (wrapped in `BEGIN ... ROLLBACK`) and confirm the `PASS` notice.
 
