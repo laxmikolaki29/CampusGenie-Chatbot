@@ -8,8 +8,8 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "node --test supabase/tests/chunking.test.mjs supabase/tests/rag.test.mjs supabase/tests/security_and_safety.test.mjs supabase/tests/image_and_translation.test.mjs supabase/tests/smart_study.test.mjs supabase/tests/smart_pyq.test.mjs supabase/tests/migrations.test.mjs supabase/tests/qa_quality_gates.test.mjs supabase/tests/admin_analytics.test.mjs",
-    "test:coverage": "node --test --experimental-test-coverage supabase/tests/chunking.test.mjs supabase/tests/rag.test.mjs supabase/tests/security_and_safety.test.mjs supabase/tests/image_and_translation.test.mjs supabase/tests/smart_study.test.mjs supabase/tests/smart_pyq.test.mjs supabase/tests/migrations.test.mjs supabase/tests/qa_quality_gates.test.mjs supabase/tests/admin_analytics.test.mjs",
+    "test": "node --test supabase/tests/chunking.test.mjs supabase/tests/rag.test.mjs supabase/tests/security_and_safety.test.mjs supabase/tests/image_and_translation.test.mjs supabase/tests/smart_study.test.mjs supabase/tests/smart_pyq.test.mjs supabase/tests/migrations.test.mjs supabase/tests/qa_quality_gates.test.mjs supabase/tests/admin_analytics.test.mjs supabase/tests/speech_tts.test.mjs",
+    "test:coverage": "node --test --experimental-test-coverage supabase/tests/chunking.test.mjs supabase/tests/rag.test.mjs supabase/tests/security_and_safety.test.mjs supabase/tests/image_and_translation.test.mjs supabase/tests/smart_study.test.mjs supabase/tests/smart_pyq.test.mjs supabase/tests/migrations.test.mjs supabase/tests/qa_quality_gates.test.mjs supabase/tests/admin_analytics.test.mjs supabase/tests/speech_tts.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

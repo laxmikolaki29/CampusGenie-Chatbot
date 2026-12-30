@@ -12,6 +12,7 @@ import type {
   TranslationProgress,
 } from '../../lib/onDeviceTranslation';
 import type { TranslatedEntry } from '../../hooks/useLocalTranslation';
+import { useSpeechSynthesis } from '../../hooks/useSpeechSynthesis';
 import { WelcomeState } from './WelcomeState';
 import { MessageBubble } from './MessageBubble';
 import { Composer, type SelectedChatImage } from './Composer';
@@ -83,10 +84,19 @@ export function ChatView({
   onToggleSidebarCollapse,
 }: ChatViewProps) {
   const scrollEndRef = useRef<HTMLDivElement>(null);
+  const speech = useSpeechSynthesis();
+  const stopSpeech = speech.stop;
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
+
+  // Stop speech cleanly if the user clears the chat or starts a new conversation
+  useEffect(() => {
+    if (messages.length === 0) {
+      stopSpeech();
+    }
+  }, [messages.length, stopSpeech]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -221,6 +231,22 @@ export function ChatView({
         </div>
       )}
 
+      {speech.notice && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 border-b border-border bg-surface-elevated px-4 py-2 text-xs text-ink"
+        >
+          <span>{speech.notice}</span>
+          <button
+            type="button"
+            onClick={speech.clearNotice}
+            className="font-medium text-ink-muted hover:text-ink"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
       {/* Conversation area */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {messages.length === 0 ? (
@@ -241,6 +267,14 @@ export function ChatView({
                 onFeedback={onFeedback}
                 onTranslate={onTranslate}
                 onToggleOriginal={onToggleOriginal}
+                speechStatus={
+                  speech.activeMessageId === message.id ? speech.status : 'idle'
+                }
+                onListen={speech.play}
+                onPauseSpeech={speech.pause}
+                onResumeSpeech={speech.resume}
+                onStopSpeech={speech.stop}
+                onReplaySpeech={speech.replay}
               />
             ))}
             {isSending && (

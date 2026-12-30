@@ -6,12 +6,18 @@ import {
   Info,
   Languages,
   Loader2,
+  Pause,
+  Play,
+  RotateCcw,
+  Square,
   ThumbsDown,
   ThumbsUp,
+  Volume2,
 } from 'lucide-react';
 import type { ChatMessage, Citation } from '../../types/chat';
 import { getLanguageByCode, ON_DEVICE_LANGUAGES } from '../../lib/indianLanguages';
 import type { TranslatedEntry } from '../../hooks/useLocalTranslation';
+import type { SpeechStatus } from '../../hooks/useSpeechSynthesis';
 import { MarkdownRenderer } from '../ui/MarkdownRenderer';
 
 interface MessageBubbleProps {
@@ -23,6 +29,12 @@ interface MessageBubbleProps {
   onFeedback?: (message: ChatMessage, rating: 'up' | 'down', comment?: string) => void;
   onTranslate?: (message: ChatMessage, targetLanguage: string) => void;
   onToggleOriginal?: (messageId: string) => void;
+  speechStatus?: SpeechStatus;
+  onListen?: (messageId: string, text: string, langCode: string) => void;
+  onPauseSpeech?: () => void;
+  onResumeSpeech?: () => void;
+  onStopSpeech?: () => void;
+  onReplaySpeech?: (messageId: string, text: string, langCode: string) => void;
 }
 
 export function MessageBubble({
@@ -34,6 +46,12 @@ export function MessageBubble({
   onFeedback,
   onTranslate,
   onToggleOriginal,
+  speechStatus = 'idle',
+  onListen,
+  onPauseSpeech,
+  onResumeSpeech,
+  onStopSpeech,
+  onReplaySpeech,
 }: MessageBubbleProps) {
   const [selectedRating, setSelectedRating] = useState<'up' | 'down' | null>(null);
   const [showTranslateMenu, setShowTranslateMenu] = useState(false);
@@ -260,6 +278,74 @@ export function MessageBubble({
                         <span className="text-[10px] text-ink-subtle">{lang.englishName}</span>
                       </button>
                     ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {onListen && (
+              <div className="inline-flex items-center gap-1">
+                {speechStatus === 'idle' ? (
+                  <button
+                    type="button"
+                    onClick={() => onListen(message.id, displayedText, activeLangMeta.code)}
+                    aria-label="Listen to response aloud"
+                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition hover:bg-surface-elevated hover:text-ink"
+                  >
+                    <Volume2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    Listen
+                  </button>
+                ) : (
+                  <div
+                    role="group"
+                    aria-label="Audio playback controls"
+                    className="inline-flex items-center gap-0.5 rounded-lg border border-accent/30 bg-accent-soft px-1 py-0.5 text-accent"
+                  >
+                    {speechStatus === 'playing' ? (
+                      <>
+                        <span
+                          className="ml-1 mr-0.5 h-1.5 w-1.5 animate-pulse rounded-full bg-accent"
+                          aria-hidden="true"
+                        />
+                        <button
+                          type="button"
+                          onClick={onPauseSpeech}
+                          className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium hover:bg-surface/60"
+                          aria-label="Pause audio"
+                        >
+                          <Pause className="h-3 w-3" aria-hidden="true" />
+                          Pause
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={onResumeSpeech}
+                        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-medium hover:bg-surface/60"
+                        aria-label="Resume audio"
+                      >
+                        <Play className="h-3 w-3" aria-hidden="true" />
+                        Resume
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={onStopSpeech}
+                      className="inline-flex items-center rounded-md p-1 hover:bg-surface/60"
+                      aria-label="Stop audio"
+                      title="Stop"
+                    >
+                      <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onReplaySpeech?.(message.id, displayedText, activeLangMeta.code)}
+                      className="inline-flex items-center rounded-md p-1 hover:bg-surface/60"
+                      aria-label="Replay audio from beginning"
+                      title="Replay"
+                    >
+                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                    </button>
                   </div>
                 )}
               </div>
