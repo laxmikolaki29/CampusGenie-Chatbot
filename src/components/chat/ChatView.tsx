@@ -1,5 +1,15 @@
-import { useEffect, useRef } from 'react';
-import { Clock3, Languages, Loader2, Menu, PanelLeftOpen } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  CheckCircle2,
+  Clock3,
+  Download,
+  FileCode2,
+  FileText,
+  Languages,
+  Loader2,
+  Menu,
+  PanelLeftOpen,
+} from 'lucide-react';
 import type {
   ChatMessage,
   Citation,
@@ -7,6 +17,12 @@ import type {
 } from '../../types/chat';
 import type { DocumentRecord } from '../../types/database';
 import { ON_DEVICE_LANGUAGES } from '../../lib/indianLanguages';
+import { getExportableMessages, type ExportFormat } from '../../lib/exportFormatters';
+import {
+  downloadConversationAsMarkdown,
+  downloadConversationAsPdf,
+  downloadConversationAsTxt,
+} from '../../lib/exportPdf';
 import type {
   EngineAvailability,
   TranslationProgress,
@@ -84,8 +100,73 @@ export function ChatView({
   onToggleSidebarCollapse,
 }: ChatViewProps) {
   const scrollEndRef = useRef<HTMLDivElement>(null);
+  const exportMenuRef = useRef<HTMLDivElement>(null);
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [exportingFormat, setExportingFormat] = useState<ExportFormat | null>(null);
+  const [exportNotice, setExportNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
   const speech = useSpeechSynthesis();
   const stopSpeech = speech.stop;
+
+  useEffect(() => {
+    if (!showExportMenu) return;
+    const onOutside = (e: MouseEvent) => {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target as Node)) {
+        setShowExportMenu(false);
+      }
+    };
+    const onEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowExportMenu(false);
+    };
+    document.addEventListener('mousedown', onOutside);
+    document.addEventListener('keydown', onEscape);
+    return () => {
+      document.removeEventListener('mousedown', onOutside);
+      document.removeEventListener('keydown', onEscape);
+    };
+  }, [showExportMenu]);
+
+  useEffect(() => {
+    if (!exportNotice) return;
+    const t = window.setTimeout(() => setExportNotice(null), 4000);
+    return () => window.clearTimeout(t);
+  }, [exportNotice]);
+
+  const exportableMessages = getExportableMessages(messages, (msg) => {
+    const tr = translations[msg.id];
+    return tr && !tr.showOriginal ? tr.text : msg.content;
+  });
+
+  const handleExport = async (format: ExportFormat) => {
+    setShowExportMenu(false);
+    if (exportableMessages.length === 0) {
+      setExportNotice({
+        kind: 'error',
+        text: 'No conversation messages to export yet. Start a chat first.',
+      });
+      return;
+    }
+
+    setExportingFormat(format);
+    setExportNotice(null);
+    try {
+      let fileName = '';
+      if (format === 'pdf') {
+        fileName = await downloadConversationAsPdf({ title, messages: exportableMessages });
+      } else if (format === 'txt') {
+        fileName = downloadConversationAsTxt({ title, messages: exportableMessages });
+      } else {
+        fileName = downloadConversationAsMarkdown({ title, messages: exportableMessages });
+      }
+      setExportNotice({ kind: 'success', text: `Downloaded ${fileName}` });
+    } catch {
+      setExportNotice({
+        kind: 'error',
+        text: `Could not export as ${format.toUpperCase()}. Please try again.`,
+      });
+    } finally {
+      setExportingFormat(null);
+    }
+  };
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -158,6 +239,76 @@ export function ChatView({
             </select>
           </div>
 
+          {/* Export conversation dropdown (PDF / TXT / Markdown) */}
+          <div className="relative" ref={exportMenuRef}>
+            <button
+              type="button"
+              disabled={Boolean(exportingFormat)}
+              onClick={() => {
+                if (exportableMessages.length === 0) {
+                  setExportNotice({
+                    kind: 'error',
+                    text: 'No conversation messages to export yet. Start a chat first.',
+                  });
+                  return;
+                }
+                setShowExportMenu((prev) => !prev);
+              }}
+              aria-expanded={showExportMenu}
+              aria-haspopup="menu"
+              aria-label="Export conversation"
+              className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-indigo-500/30 bg-gradient-to-r from-blue-600/10 to-violet-600/10 px-2.5 text-xs font-medium text-ink transition hover:border-indigo-500/60 hover:from-blue-600/15 hover:to-violet-600/15 disabled:opacity-60 sm:px-3"
+            >
+              {exportingFormat ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" aria-hidden="true" />
+              ) : (
+                <Download className="h-3.5 w-3.5 text-accent" aria-hidden="true" />
+              )}
+              <span className="hidden sm:inline">
+                {exportingFormat === 'pdf' ? 'Exporting...' : 'Export'}
+              </span>
+            </button>
+
+            {showExportMenu && (
+              <div
+                role="menu"
+                aria-label="Export chat format"
+                className="absolute right-0 top-10 z-30 w-52 rounded-xl border border-border bg-surface p-1 shadow-lg"
+              >
+                <p className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-ink-subtle">
+                  Export conversation ({exportableMessages.length})
+                </p>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleExport('pdf')}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface-elevated"
+                >
+                  <FileText className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+                  <span>Download as PDF</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleExport('txt')}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface-elevated"
+                >
+                  <FileText className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                  <span>Download as TXT</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleExport('md')}
+                  className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-surface-elevated"
+                >
+                  <FileCode2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" aria-hidden="true" />
+                  <span>Download as Markdown (.md)</span>
+                </button>
+              </div>
+            )}
+          </div>
+
           <button
             type="button"
             onClick={onToggleTemporaryChat}
@@ -228,6 +379,31 @@ export function ChatView({
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {exportNotice && (
+        <div
+          role="status"
+          className={`flex items-center justify-between gap-2 border-b px-4 py-2 text-xs ${
+            exportNotice.kind === 'success'
+              ? 'border-emerald-500/25 bg-emerald-500/5 text-emerald-800 dark:text-emerald-200'
+              : 'border-amber-500/25 bg-amber-500/5 text-amber-800 dark:text-amber-200'
+          }`}
+        >
+          <span className="flex items-center gap-1.5">
+            {exportNotice.kind === 'success' && (
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            )}
+            <span>{exportNotice.text}</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setExportNotice(null)}
+            className="font-medium opacity-80 hover:opacity-100"
+          >
+            Dismiss
+          </button>
         </div>
       )}
 
