@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BookOpenCheck,
+  Check,
+  Copy,
   Globe,
   Image as ImageIcon,
   Info,
@@ -16,6 +18,7 @@ import {
 } from 'lucide-react';
 import type { ChatMessage, Citation } from '../../types/chat';
 import { getLanguageByCode, ON_DEVICE_LANGUAGES } from '../../lib/indianLanguages';
+import { copyTextToClipboard, formatMarkdownForCopy } from '../../lib/copyText';
 import type { TranslatedEntry } from '../../hooks/useLocalTranslation';
 import type { SpeechStatus } from '../../hooks/useSpeechSynthesis';
 import { MarkdownRenderer } from '../ui/MarkdownRenderer';
@@ -57,7 +60,29 @@ export function MessageBubble({
   const [showTranslateMenu, setShowTranslateMenu] = useState(false);
   const [showDownFeedbackForm, setShowDownFeedbackForm] = useState(false);
   const [downComment, setDownComment] = useState('');
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
+  const copyTimerRef = useRef<number | null>(null);
   const translateMenuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopy = async () => {
+    const cleanText = formatMarkdownForCopy(displayedText);
+    const ok = await copyTextToClipboard(cleanText);
+    setCopyState(ok ? 'copied' : 'error');
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopyState('idle');
+    }, 2000);
+  };
 
   useEffect(() => {
     if (!showTranslateMenu) return;
@@ -350,6 +375,32 @@ export function MessageBubble({
                 )}
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={() => void handleCopy()}
+              aria-label={copyState === 'copied' ? 'Copied response' : 'Copy response to clipboard'}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition ${
+                copyState === 'copied'
+                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                  : copyState === 'error'
+                    ? 'bg-red-500/10 text-red-600 dark:text-red-400'
+                    : 'hover:bg-surface-elevated hover:text-ink'
+              }`}
+            >
+              {copyState === 'copied' ? (
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>
+                {copyState === 'copied'
+                  ? 'Copied!'
+                  : copyState === 'error'
+                    ? 'Copy failed'
+                    : 'Copy'}
+              </span>
+            </button>
 
             <span className="mx-1 h-3 w-px bg-border" aria-hidden="true" />
             <button
