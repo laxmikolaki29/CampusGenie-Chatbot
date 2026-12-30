@@ -19,6 +19,12 @@ import { Link } from 'react-router-dom';
 import { useAuth } from '../../hooks/authContext';
 import type { useDocuments } from '../../hooks/useDocuments';
 import { getSupabaseClient } from '../../lib/supabaseClient';
+import {
+  getRangeStartIso,
+  parseAdminUsageAnalytics,
+  type AdminUsageAnalytics,
+  type DateRangeKey,
+} from '../../lib/adminAnalytics';
 import type {
   AdminOverviewStats,
   DocumentRecord,
@@ -27,6 +33,10 @@ import type {
 import { DocumentStatusBadge, ShareStatusBadge } from '../library/StatusBadge';
 import { DocumentPreviewModal } from '../library/DocumentPreviewModal';
 import { UploadModal } from '../library/UploadModal';
+import {
+  AggregateUsageSection,
+  CompactDailyUsageChart,
+} from './AggregateUsageCharts';
 
 interface AdminDashboardProps {
   docs: ReturnType<typeof useDocuments>;
@@ -49,6 +59,10 @@ export function AdminDashboard({
   const [tab, setTab] = useState<AdminTab>('overview');
   const [docFilter, setDocFilter] = useState<'pending' | 'shared' | 'all'>('pending');
   const [stats, setStats] = useState<AdminOverviewStats | null>(null);
+  const [analytics, setAnalytics] = useState<AdminUsageAnalytics | null>(null);
+  const [analyticsRange, setAnalyticsRange] = useState<DateRangeKey>('30d');
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
   const [allDocs, setAllDocs] = useState<DocumentRecord[]>([]);
   const [events, setEvents] = useState<EventRecord[]>([]);
   const [loading, setLoading] = useState(false);
@@ -87,9 +101,41 @@ export function AdminDashboard({
     }
   }, [supabase, user, isAdmin]);
 
+  const loadUsageAnalytics = useCallback(
+    async (range: DateRangeKey) => {
+      if (!supabase || !user || !isAdmin) return;
+      setAnalyticsLoading(true);
+      setAnalyticsError(null);
+      try {
+        const sinceIso = getRangeStartIso(range);
+        const { data, error } = await supabase.rpc('get_admin_usage_analytics', {
+          p_since: sinceIso,
+        });
+        if (error) {
+          setAnalytics(null);
+          setAnalyticsError(
+            error.message?.includes('get_admin_usage_analytics') ||
+              error.code === 'PGRST202'
+              ? 'Analytics RPC not found yet. Apply migration 0009_admin_usage_analytics_rpc.sql in Supabase SQL Editor to enable interactive graphs from live database records.'
+              : error.message || 'Could not load aggregate usage analytics.',
+          );
+          return;
+        }
+        setAnalytics(parseAdminUsageAnalytics(data));
+      } finally {
+        setAnalyticsLoading(false);
+      }
+    },
+    [supabase, user, isAdmin],
+  );
+
   useEffect(() => {
     void loadAdminData();
   }, [loadAdminData]);
+
+  useEffect(() => {
+    void loadUsageAnalytics(analyticsRange);
+  }, [loadUsageAnalytics, analyticsRange]);
 
   // Hard UI guard (actual enforcement is strictly in PostgreSQL RLS + Edge Functions).
   if (!user || !isAdmin) {
@@ -236,12 +282,15 @@ export function AdminDashboard({
 
         <button
           type="button"
-          onClick={() => void loadAdminData()}
-          disabled={loading}
+          onClick={() => {
+            void loadAdminData();
+            void loadUsageAnalytics(analyticsRange);
+          }}
+          disabled={loading || analyticsLoading}
           className="flex h-8 w-8 items-center justify-center rounded-lg border border-border bg-surface text-ink-muted hover:text-ink"
           aria-label="Refresh admin data"
         >
-          <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} aria-hidden="true" />
+          <RefreshCw className={`h-3.5 w-3.5 ${loading || analyticsLoading ? 'animate-spin' : ''}`} aria-hidden="true" />
         </button>
       </header>
 
@@ -290,21 +339,31 @@ export function AdminDashboard({
 
         {/* Overview */}
         {tab === 'overview' && (
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {[
-              { label: 'Total documents', value: stats?.total_documents ?? 0 },
-              { label: 'Pending review', value: stats?.pending_review_documents ?? 0 },
-              { label: 'Approved & Ready', value: stats?.approved_ready_documents ?? 0 },
-              { label: 'Published events', value: `${stats?.published_events ?? 0} / ${stats?.total_events ?? 0}` },
-            ].map((card) => (
-              <div
-                key={card.label}
-                className="rounded-2xl border border-border bg-surface p-4"
-              >
-                <p className="text-xs text-ink-muted">{card.label}</p>
-                <p className="mt-2 text-2xl font-semibold text-ink">{card.value}</p>
-              </div>
-            ))}
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+              {[
+                { label: 'Total documents', value: stats?.total_documents ?? 0 },
+                { label: 'Pending review', value: stats?.pending_review_documents ?? 0 },
+                { label: 'Approved & Ready', value: stats?.approved_ready_documents ?? 0 },
+                { label: 'Published events', value: `${stats?.published_events ?? 0} / ${stats?.total_events ?? 0}` },
+              ].map((card) => (
+                <div
+                  key={card.label}
+                  className="rounded-2xl border border-border bg-surface p-4"
+                >
+                  <p className="text-xs text-ink-muted">{card.label}</p>
+                  <p className="mt-2 text-2xl font-semibold text-ink">{card.value}</p>
+                </div>
+              ))}
+            </div>
+
+            <CompactDailyUsageChart
+              analytics={analytics}
+              loading={analyticsLoading}
+              error={analyticsError}
+              dateRange={analyticsRange}
+              onViewDetailed={() => setTab('usage')}
+            />
           </div>
         )}
 
@@ -565,31 +624,18 @@ export function AdminDashboard({
 
         {/* Aggregate Usage (NO private messages or secrets) */}
         {tab === 'usage' && (
-          <div className="space-y-3">
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="rounded-2xl border border-border bg-surface p-4">
-                <p className="text-xs text-ink-muted">Total logged requests</p>
-                <p className="mt-2 text-2xl font-semibold text-ink">
-                  {stats?.total_requests ?? 0}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-border bg-surface p-4">
-                <p className="text-xs text-ink-muted">Total input tokens</p>
-                <p className="mt-2 text-2xl font-semibold text-ink">
-                  {(stats?.total_input_tokens ?? 0).toLocaleString()}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-border bg-surface p-4">
-                <p className="text-xs text-ink-muted">Total output tokens</p>
-                <p className="mt-2 text-2xl font-semibold text-ink">
-                  {(stats?.total_output_tokens ?? 0).toLocaleString()}
-                </p>
-              </div>
-            </div>
-            <p className="text-xs text-ink-subtle">
-              Privacy note: Admin metrics display aggregate request and token totals only. Private student chat content and API secrets are never exposed here.
-            </p>
-          </div>
+          <AggregateUsageSection
+            analytics={analytics}
+            fallbackTotals={{
+              totalRequests: stats?.total_requests ?? 0,
+              totalInputTokens: stats?.total_input_tokens ?? 0,
+              totalOutputTokens: stats?.total_output_tokens ?? 0,
+            }}
+            dateRange={analyticsRange}
+            onDateRangeChange={setAnalyticsRange}
+            loading={analyticsLoading}
+            error={analyticsError}
+          />
         )}
       </div>
 

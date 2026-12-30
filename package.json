@@ -8,8 +8,8 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
-    "test": "node --test supabase/tests/chunking.test.mjs supabase/tests/rag.test.mjs supabase/tests/security_and_safety.test.mjs supabase/tests/image_and_translation.test.mjs supabase/tests/smart_study.test.mjs supabase/tests/smart_pyq.test.mjs supabase/tests/migrations.test.mjs supabase/tests/qa_quality_gates.test.mjs",
-    "test:coverage": "node --test --experimental-test-coverage supabase/tests/chunking.test.mjs supabase/tests/rag.test.mjs supabase/tests/security_and_safety.test.mjs supabase/tests/image_and_translation.test.mjs supabase/tests/smart_study.test.mjs supabase/tests/smart_pyq.test.mjs supabase/tests/migrations.test.mjs supabase/tests/qa_quality_gates.test.mjs",
+    "test": "node --test supabase/tests/chunking.test.mjs supabase/tests/rag.test.mjs supabase/tests/security_and_safety.test.mjs supabase/tests/image_and_translation.test.mjs supabase/tests/smart_study.test.mjs supabase/tests/smart_pyq.test.mjs supabase/tests/migrations.test.mjs supabase/tests/qa_quality_gates.test.mjs supabase/tests/admin_analytics.test.mjs",
+    "test:coverage": "node --test --experimental-test-coverage supabase/tests/chunking.test.mjs supabase/tests/rag.test.mjs supabase/tests/security_and_safety.test.mjs supabase/tests/image_and_translation.test.mjs supabase/tests/smart_study.test.mjs supabase/tests/smart_pyq.test.mjs supabase/tests/migrations.test.mjs supabase/tests/qa_quality_gates.test.mjs supabase/tests/admin_analytics.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -20,6 +20,7 @@
     "react-dom": "^19.1.0",
     "react-markdown": "^10.1.0",
     "react-router-dom": "^7.6.0",
+    "recharts": "^3.11.3",
     "remark-gfm": "^4.0.1"
   },
   "devDependencies": {
