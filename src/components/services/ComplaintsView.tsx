@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ClipboardList, Loader2, Upload } from 'lucide-react';
 import { useAuth } from '../../hooks/authContext';
 import { getSupabaseClient } from '../../lib/supabaseClient';
-import { COMPLAINT_CATEGORIES } from '../../lib/serviceHelpers';
+import { COMPLAINT_CATEGORIES, formatServiceError } from '../../lib/serviceHelpers';
 import type { ComplaintCategory, ComplaintRecord } from '../../types/collegeServices';
 import {
   isTableMissingError,
@@ -91,7 +91,7 @@ export function ComplaintsView(props: ServiceViewNavProps) {
       });
 
       if (error) {
-        setNotice({ kind: 'error', text: error.message });
+        setNotice({ kind: 'error', text: formatServiceError(error, 'Could not submit complaint.') });
         return;
       }
       setTitle('');
@@ -119,7 +119,7 @@ export function ComplaintsView(props: ServiceViewNavProps) {
       .eq('id', item.id)
       .eq('user_id', user.id);
     if (error) {
-      setNotice({ kind: 'error', text: error.message });
+      setNotice({ kind: 'error', text: formatServiceError(error, 'Could not add follow-up information.') });
       return;
     }
     setFollowupDrafts((p) => ({ ...p, [item.id]: '' }));
@@ -242,7 +242,7 @@ export function ComplaintsView(props: ServiceViewNavProps) {
                   </button>
                 )}
 
-                {item.status === 'Rejected' && item.rejection_reason && (
+                {item.status === 'Rejected' && item.rejection_reason?.trim() && (
                   <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-3 text-xs text-ink">
                     <p className="font-semibold text-rose-700 dark:text-rose-300">Rejection Explanation</p>
                     <p className="mt-1 whitespace-pre-wrap text-ink-muted">{item.rejection_reason}</p>

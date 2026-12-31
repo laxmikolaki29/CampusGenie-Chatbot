@@ -221,6 +221,9 @@ export function formatServiceError(err: unknown, fallback = 'Operation failed.')
     }
     return `Validation failed: ${msg}`;
   }
+  if (code === '42703' || /column .*rejection_reason.* does not exist/i.test(msg)) {
+    return 'Database column is missing (migration 0013 not yet applied). Run supabase/migrations/0013_four_college_services.sql in Supabase SQL Editor and reload the schema cache.';
+  }
   if (code === 'PGRST204' || /could not find the '.*' column .* schema cache/i.test(msg)) {
     return 'Database schema cache is outdated (missing column from migration 0013). Run supabase/migrations/0013_four_college_services.sql in Supabase SQL Editor to add the column and reload PostgREST schema cache.';
   }

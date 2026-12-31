@@ -543,15 +543,18 @@ export function AdminServicesManager({
       if (!promptReason?.trim()) {
         return onNotify('Please provide an explanation when rejecting a complaint.');
       }
-      const { error } = await supabase
+      const { data: updated, error } = await supabase
         .from('complaints')
         .update({
           status,
           rejection_reason: promptReason.trim(),
           ...(responseText ? { admin_response: responseText } : {}),
         })
-        .eq('id', c.id);
-      if (error) return onNotify(error.message);
+        .eq('id', c.id)
+        .select('id')
+        .maybeSingle();
+      if (error) return onNotify(formatServiceError(error, 'Could not reject complaint.'));
+      if (!updated) return onNotify('Complaint could not be updated. Confirm Admin permissions.');
       onNotify('Complaint marked Rejected with explanation.');
       await loadAll(true);
       return;
@@ -559,9 +562,15 @@ export function AdminServicesManager({
 
     const patch: Record<string, unknown> = { status };
     if (responseText) patch.admin_response = responseText;
-    if (status === 'Rejected') patch.rejection_reason = rejectText;
-    const { error } = await supabase.from('complaints').update(patch).eq('id', c.id);
-    if (error) return onNotify(error.message);
+    patch.rejection_reason = status === 'Rejected' ? rejectText : null;
+    const { data: updated, error } = await supabase
+      .from('complaints')
+      .update(patch)
+      .eq('id', c.id)
+      .select('id')
+      .maybeSingle();
+    if (error) return onNotify(formatServiceError(error, 'Could not update complaint.'));
+    if (!updated) return onNotify('Complaint could not be updated. Confirm Admin permissions.');
     onNotify(`Complaint updated to "${status}".`);
     await loadAll(true);
   };
