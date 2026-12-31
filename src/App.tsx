@@ -1,18 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
-import {
-  BookMarked,
-  Briefcase,
-  Bus,
-  CalendarRange,
-  ClipboardList,
-  FileBadge2,
-  Loader2,
-  Megaphone,
-  SearchCheck,
-  Users,
-  X,
-} from 'lucide-react';
+import { Loader2, X } from 'lucide-react';
 import { AppShell } from './components/layout/AppShell';
 import { ChatView } from './components/chat/ChatView';
 import { SettingsView } from './components/pages/SettingsView';
@@ -75,9 +63,49 @@ const CampusEventsView = lazy(() =>
     default: m.CampusEventsView,
   })),
 );
-const CollegeServicePage = lazy(() =>
-  import('./components/services/CollegeServicePage').then((m) => ({
-    default: m.CollegeServicePage,
+const NoticeBoardView = lazy(() =>
+  import('./components/services/NoticeBoardView').then((m) => ({
+    default: m.NoticeBoardView,
+  })),
+);
+const AcademicCalendarView = lazy(() =>
+  import('./components/services/AcademicCalendarView').then((m) => ({
+    default: m.AcademicCalendarView,
+  })),
+);
+const CertificateRequestsView = lazy(() =>
+  import('./components/services/CertificateRequestsView').then((m) => ({
+    default: m.CertificateRequestsView,
+  })),
+);
+const ComplaintsView = lazy(() =>
+  import('./components/services/ComplaintsView').then((m) => ({
+    default: m.ComplaintsView,
+  })),
+);
+const FacultyDirectoryView = lazy(() =>
+  import('./components/services/FacultyDirectoryView').then((m) => ({
+    default: m.FacultyDirectoryView,
+  })),
+);
+const LostFoundView = lazy(() =>
+  import('./components/services/LostFoundView').then((m) => ({
+    default: m.LostFoundView,
+  })),
+);
+const TransportView = lazy(() =>
+  import('./components/services/TransportView').then((m) => ({
+    default: m.TransportView,
+  })),
+);
+const LibraryServicesView = lazy(() =>
+  import('./components/services/LibraryServicesView').then((m) => ({
+    default: m.LibraryServicesView,
+  })),
+);
+const PlacementsView = lazy(() =>
+  import('./components/services/PlacementsView').then((m) => ({
+    default: m.PlacementsView,
   })),
 );
 
@@ -1038,10 +1066,7 @@ function AppContent() {
               path="/college-services/notices"
               element={
                 <Suspense fallback={<RouteLoadingFallback />}>
-                  <CollegeServicePage
-                    title="Notice Board"
-                    description="Official campus notices, examination announcements, and departmental circulars."
-                    icon={Megaphone}
+                  <NoticeBoardView
                     onOpenMobileMenu={shellControls.openMobileMenu}
                     isSidebarCollapsed={shellControls.isSidebarCollapsed}
                     onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
@@ -1053,10 +1078,7 @@ function AppContent() {
               path="/college-services/academic-calendar"
               element={
                 <Suspense fallback={<RouteLoadingFallback />}>
-                  <CollegeServicePage
-                    title="Academic Calendar"
-                    description="Semester schedules, examination windows, holidays, and academic milestones."
-                    icon={CalendarRange}
+                  <AcademicCalendarView
                     onOpenMobileMenu={shellControls.openMobileMenu}
                     isSidebarCollapsed={shellControls.isSidebarCollapsed}
                     onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
@@ -1068,10 +1090,7 @@ function AppContent() {
               path="/college-services/certificate-requests"
               element={
                 <Suspense fallback={<RouteLoadingFallback />}>
-                  <CollegeServicePage
-                    title="Certificate Requests"
-                    description="Request and track bonafide certificates, study certificates, and official letters."
-                    icon={FileBadge2}
+                  <CertificateRequestsView
                     onOpenMobileMenu={shellControls.openMobileMenu}
                     isSidebarCollapsed={shellControls.isSidebarCollapsed}
                     onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
@@ -1083,10 +1102,7 @@ function AppContent() {
               path="/college-services/complaints"
               element={
                 <Suspense fallback={<RouteLoadingFallback />}>
-                  <CollegeServicePage
-                    title="Complaint Management"
-                    description="Submit campus or academic grievances and track their resolution status."
-                    icon={ClipboardList}
+                  <ComplaintsView
                     onOpenMobileMenu={shellControls.openMobileMenu}
                     isSidebarCollapsed={shellControls.isSidebarCollapsed}
                     onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
@@ -1098,10 +1114,7 @@ function AppContent() {
               path="/college-services/faculty"
               element={
                 <Suspense fallback={<RouteLoadingFallback />}>
-                  <CollegeServicePage
-                    title="Faculty Directory"
-                    description="Browse department faculty members, designations, and office contact information."
-                    icon={Users}
+                  <FacultyDirectoryView
                     onOpenMobileMenu={shellControls.openMobileMenu}
                     isSidebarCollapsed={shellControls.isSidebarCollapsed}
                     onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
@@ -1113,10 +1126,7 @@ function AppContent() {
               path="/college-services/lost-found"
               element={
                 <Suspense fallback={<RouteLoadingFallback />}>
-                  <CollegeServicePage
-                    title="Lost & Found"
-                    description="Report misplaced belongings or browse items turned in on campus."
-                    icon={SearchCheck}
+                  <LostFoundView
                     onOpenMobileMenu={shellControls.openMobileMenu}
                     isSidebarCollapsed={shellControls.isSidebarCollapsed}
                     onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
@@ -1128,10 +1138,7 @@ function AppContent() {
               path="/college-services/transport"
               element={
                 <Suspense fallback={<RouteLoadingFallback />}>
-                  <CollegeServicePage
-                    title="Transport Information"
-                    description="College bus routes, pickup points, and daily transit timings."
-                    icon={Bus}
+                  <TransportView
                     onOpenMobileMenu={shellControls.openMobileMenu}
                     isSidebarCollapsed={shellControls.isSidebarCollapsed}
                     onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
@@ -1143,10 +1150,7 @@ function AppContent() {
               path="/college-services/library"
               element={
                 <Suspense fallback={<RouteLoadingFallback />}>
-                  <CollegeServicePage
-                    title="Library Services"
-                    description="Library timings, borrowing rules, catalog resources, and digital access."
-                    icon={BookMarked}
+                  <LibraryServicesView
                     onOpenMobileMenu={shellControls.openMobileMenu}
                     isSidebarCollapsed={shellControls.isSidebarCollapsed}
                     onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
@@ -1158,10 +1162,7 @@ function AppContent() {
               path="/college-services/placements"
               element={
                 <Suspense fallback={<RouteLoadingFallback />}>
-                  <CollegeServicePage
-                    title="Placement & Internship"
-                    description="Campus placement drives, internship opportunities, and career guidance updates."
-                    icon={Briefcase}
+                  <PlacementsView
                     onOpenMobileMenu={shellControls.openMobileMenu}
                     isSidebarCollapsed={shellControls.isSidebarCollapsed}
                     onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}

@@ -33,6 +33,7 @@ import {
 import type { ConversationSummary, ThemeMode } from '../../types/chat';
 import { APP_NAME } from '../../lib/constants';
 import { useAuth } from '../../hooks/authContext';
+import { NotificationsBell } from '../services/NotificationsPanel';
 
 interface SidebarProps {
   conversations: ConversationSummary[];
@@ -336,7 +337,7 @@ export function Sidebar({
         </div>
       </div>
 
-      {/* Footer: theme + settings */}
+      {/* Footer: theme + notifications + settings */}
       <div className="border-t border-border p-3">
         <div className="flex items-center gap-1.5">
           <NavLink
@@ -353,6 +354,8 @@ export function Sidebar({
             <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>Settings</span>
           </NavLink>
+
+          <NotificationsBell />
 
           <button
             type="button"

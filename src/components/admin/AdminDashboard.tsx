@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import {
   BarChart3,
+  Building2,
   CalendarDays,
   CheckCircle2,
   Eye,
@@ -37,6 +38,7 @@ import {
   AggregateUsageSection,
   CompactDailyUsageChart,
 } from './AggregateUsageCharts';
+import { AdminServicesManager } from './AdminServicesManager';
 
 interface AdminDashboardProps {
   docs: ReturnType<typeof useDocuments>;
@@ -45,7 +47,7 @@ interface AdminDashboardProps {
   onToggleSidebarCollapse: () => void;
 }
 
-type AdminTab = 'overview' | 'documents' | 'events' | 'usage';
+type AdminTab = 'overview' | 'documents' | 'events' | 'services' | 'usage';
 
 export function AdminDashboard({
   docs,
@@ -318,6 +320,7 @@ export function AdminDashboard({
               { id: 'overview', label: 'Overview', icon: ShieldCheck },
               { id: 'documents', label: 'Document Queue', icon: FileCheck2 },
               { id: 'events', label: 'Campus Events', icon: CalendarDays },
+              { id: 'services', label: 'College Services', icon: Building2 },
               { id: 'usage', label: 'Aggregate Usage', icon: BarChart3 },
             ] as const
           ).map(({ id, label, icon: Icon }) => (
@@ -621,6 +624,9 @@ export function AdminDashboard({
             </div>
           </div>
         )}
+
+        {/* College Services Management (all 10 services) */}
+        {tab === 'services' && <AdminServicesManager onNotify={setMessage} />}
 
         {/* Aggregate Usage (NO private messages or secrets) */}
         {tab === 'usage' && (
