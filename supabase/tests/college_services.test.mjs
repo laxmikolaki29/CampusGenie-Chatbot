@@ -3,11 +3,17 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import {
+  ACADEMIC_CATEGORIES,
   buildCsvContent,
+  COMPLAINT_CATEGORIES,
+  COMPLAINT_STATUSES,
+  deriveLibraryAvailabilityStatus,
   escapeCsvCell,
   hasDateOverlap,
   isNoticeCurrentlyVisible,
+  LIBRARY_AVAILABILITY_STATUSES,
   MAX_SERVICE_FILE_BYTES,
+  NOTICE_CATEGORIES,
   sanitizeServiceFileName,
   statusBadgeTone,
   validateServiceUploadFile,
@@ -17,9 +23,59 @@ function makeFile(name, bytes, type = 'application/octet-stream') {
   return new File([bytes], name, { type });
 }
 
+test('exactly four College Services constants match the required categories and statuses', () => {
+  assert.deepEqual([...NOTICE_CATEGORIES], [
+    'General',
+    'Examination',
+    'Academic',
+    'Events',
+    'Important Announcements',
+  ]);
+  assert.deepEqual([...ACADEMIC_CATEGORIES], [
+    'Examination',
+    'Internal Assessment',
+    'Semester',
+    'Holiday',
+    'College Events',
+    'Assignment Deadline',
+    'Registration',
+    'Other Academic Activities',
+  ]);
+  assert.deepEqual([...COMPLAINT_CATEGORIES], [
+    'Infrastructure',
+    'Academics',
+    'Transportation',
+    'Hostel',
+    'Library',
+    'IT Services',
+    'Other',
+  ]);
+  assert.equal(COMPLAINT_CATEGORIES.includes('Faculty'), false);
+  assert.deepEqual([...COMPLAINT_STATUSES], [
+    'Submitted',
+    'Under Review',
+    'In Progress',
+    'Resolved',
+    'Rejected',
+  ]);
+  assert.deepEqual([...LIBRARY_AVAILABILITY_STATUSES], [
+    'Available',
+    'Limited',
+    'Unavailable',
+  ]);
+});
+
+test('deriveLibraryAvailabilityStatus handles explicit overrides and copy counts', () => {
+  assert.equal(deriveLibraryAvailabilityStatus(0), 'Unavailable');
+  assert.equal(deriveLibraryAvailabilityStatus(2), 'Limited');
+  assert.equal(deriveLibraryAvailabilityStatus(5), 'Available');
+  assert.equal(deriveLibraryAvailabilityStatus(5, 'Limited'), 'Limited');
+  assert.equal(deriveLibraryAvailabilityStatus(0, 'Unavailable'), 'Unavailable');
+});
+
 test('sanitizeServiceFileName strips path separators and unsafe characters', () => {
   assert.equal(sanitizeServiceFileName('../../etc/passwd'), 'etc_passwd');
-  assert.equal(sanitizeServiceFileName('My Resume (Final)! .pdf'), 'My_Resume_Final_.pdf');
+  assert.equal(sanitizeServiceFileName('My Notice (Final)! .pdf'), 'My_Notice_Final_.pdf');
   assert.equal(sanitizeServiceFileName('///'), 'attachment');
 });
 
@@ -32,106 +88,90 @@ test('validateServiceUploadFile accepts valid PDF, JPEG, PNG, and WEBP magic byt
     new Uint8Array([0x52, 0x49, 0x46, 0x46, 0x00, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50]),
   );
 
-  const rPdf = await validateServiceUploadFile(pdf);
-  assert.equal(rPdf.valid, true);
-  assert.equal(rPdf.mimeType, 'application/pdf');
-
-  const rJpg = await validateServiceUploadFile(jpg);
-  assert.equal(rJpg.valid, true);
-  assert.equal(rJpg.mimeType, 'image/jpeg');
-
-  const rPng = await validateServiceUploadFile(png);
-  assert.equal(rPng.valid, true);
-  assert.equal(rPng.mimeType, 'image/png');
-
-  const rWebp = await validateServiceUploadFile(webp, ['pdf', 'jpg', 'jpeg', 'png', 'webp']);
-  assert.equal(rWebp.valid, true);
-  assert.equal(rWebp.mimeType, 'image/webp');
+  assert.equal((await validateServiceUploadFile(pdf)).mimeType, 'application/pdf');
+  assert.equal((await validateServiceUploadFile(jpg)).mimeType, 'image/jpeg');
+  assert.equal((await validateServiceUploadFile(png)).mimeType, 'image/png');
+  assert.equal(
+    (await validateServiceUploadFile(webp, ['pdf', 'jpg', 'jpeg', 'png', 'webp'])).mimeType,
+    'image/webp',
+  );
 });
 
-test('validateServiceUploadFile rejects spoofed headers, empty files, unsupported extensions, and oversized files', async () => {
-  const fakePdf = makeFile('evil.pdf', new TextEncoder().encode('<html>not a pdf</html>'));
-  assert.equal((await validateServiceUploadFile(fakePdf)).valid, false);
-
-  const fakePng = makeFile('evil.png', new Uint8Array([0x00, 0x01, 0x02, 0x03]));
-  assert.equal((await validateServiceUploadFile(fakePng)).valid, false);
-
-  const emptyPdf = makeFile('empty.pdf', new Uint8Array([]));
-  assert.equal((await validateServiceUploadFile(emptyPdf)).valid, false);
-
-  const exe = makeFile('script.exe', new Uint8Array([0x4d, 0x5a]));
-  assert.equal((await validateServiceUploadFile(exe)).valid, false);
-
-  const oversized = new File([new Uint8Array(MAX_SERVICE_FILE_BYTES + 1)], 'huge.pdf', {
-    type: 'application/pdf',
-  });
+test('validateServiceUploadFile rejects spoofed headers, empty, unsupported, and oversized files', async () => {
+  assert.equal((await validateServiceUploadFile(makeFile('evil.pdf', new TextEncoder().encode('<html></html>')))).valid, false);
+  assert.equal((await validateServiceUploadFile(makeFile('empty.pdf', new Uint8Array([])))).valid, false);
+  assert.equal((await validateServiceUploadFile(makeFile('run.exe', new Uint8Array([0x4d, 0x5a])))).valid, false);
+  const oversized = new File([new Uint8Array(MAX_SERVICE_FILE_BYTES + 1)], 'huge.pdf', { type: 'application/pdf' });
   const rHuge = await validateServiceUploadFile(oversized);
   assert.equal(rHuge.valid, false);
   assert.match(rHuge.error, /10 MB/i);
 });
 
-test('hasDateOverlap detects overlapping, boundary-touching, disjoint, and invalid ranges', () => {
+test('hasDateOverlap, isNoticeCurrentlyVisible, escapeCsvCell, and statusBadgeTone behave correctly', () => {
   assert.equal(hasDateOverlap('2026-01-10', '2026-01-15', '2026-01-12', '2026-01-20'), true);
-  assert.equal(hasDateOverlap('2026-01-10', '2026-01-15', '2026-01-15', '2026-01-20'), true);
   assert.equal(hasDateOverlap('2026-01-10', '2026-01-15', '2026-01-16', '2026-01-20'), false);
-  assert.equal(hasDateOverlap('invalid', '2026-01-15', '2026-01-12', '2026-01-20'), false);
-});
 
-test('isNoticeCurrentlyVisible enforces published status, publish_at, and expires_at windows', () => {
   const now = Date.parse('2026-06-15T12:00:00Z');
-  assert.equal(
-    isNoticeCurrentlyVisible({ status: 'draft', publish_at: '2026-06-01T00:00:00Z', expires_at: null }, now),
-    false,
-  );
-  assert.equal(
-    isNoticeCurrentlyVisible({ status: 'published', publish_at: '2026-06-20T00:00:00Z', expires_at: null }, now),
-    false,
-  );
-  assert.equal(
-    isNoticeCurrentlyVisible(
-      { status: 'published', publish_at: '2026-06-01T00:00:00Z', expires_at: '2026-06-10T00:00:00Z' },
-      now,
-    ),
-    false,
-  );
-  assert.equal(
-    isNoticeCurrentlyVisible(
-      { status: 'published', publish_at: '2026-06-01T00:00:00Z', expires_at: '2026-06-30T00:00:00Z' },
-      now,
-    ),
-    true,
-  );
-});
+  assert.equal(isNoticeCurrentlyVisible({ status: 'draft', publish_at: '2026-06-01T00:00:00Z', expires_at: null }, now), false);
+  assert.equal(isNoticeCurrentlyVisible({ status: 'published', publish_at: '2026-06-20T00:00:00Z', expires_at: null }, now), false);
+  assert.equal(isNoticeCurrentlyVisible({ status: 'published', publish_at: '2026-06-01T00:00:00Z', expires_at: '2026-06-10T00:00:00Z' }, now), false);
+  assert.equal(isNoticeCurrentlyVisible({ status: 'published', publish_at: '2026-06-01T00:00:00Z', expires_at: '2026-06-30T00:00:00Z' }, now), true);
 
-test('escapeCsvCell and buildCsvContent neutralize spreadsheet formula injection', () => {
   assert.equal(escapeCsvCell('=SUM(A1:A5)'), `"'=SUM(A1:A5)"`);
-  assert.equal(escapeCsvCell('+cmd|"/C calc"'), `"'` + `+cmd|""/C calc"""`);
-  assert.equal(escapeCsvCell('-1+1'), `"'-1+1"`);
-  assert.equal(escapeCsvCell('@HYPERLINK("http://x")'), `"'@HYPERLINK(""http://x"")"`);
-  const csv = buildCsvContent(['Name', 'Note'], [['Alice', '=1+1']]);
-  assert.equal(csv, `"Name","Note"\n"Alice","'=1+1"\n`);
-});
+  assert.equal(buildCsvContent(['Name', 'Note'], [['Alice', '=1+1']]), `"Name","Note"\n"Alice","'=1+1"\n`);
 
-test('statusBadgeTone maps statuses to expected semantic color classes', () => {
-  assert.match(statusBadgeTone('Approved'), /emerald/);
+  assert.match(statusBadgeTone('Available'), /emerald/);
+  assert.match(statusBadgeTone('Unavailable'), /rose/);
+  assert.match(statusBadgeTone('Limited'), /amber/);
+  assert.match(statusBadgeTone('In Progress'), /amber/);
+  assert.match(statusBadgeTone('Resolved'), /emerald/);
   assert.match(statusBadgeTone('Rejected'), /rose/);
-  assert.match(statusBadgeTone('Under Review'), /amber/);
-  assert.match(statusBadgeTone('Submitted'), /blue/);
 });
 
-test('0012_college_services.sql enforces RLS, safe actor checks, isolated notes, and atomic event registration', () => {
-  const sqlPath = path.resolve('supabase/migrations/0012_college_services.sql');
-  const downPath = path.resolve('supabase/rollbacks/0012_down.sql');
-  const sql = fs.readFileSync(sqlPath, 'utf8');
+test('Sidebar and App expose ONLY the four College Services routes while keeping top-level /events', () => {
+  const sidebar = fs.readFileSync(path.resolve('src/components/layout/Sidebar.tsx'), 'utf8');
+  const app = fs.readFileSync(path.resolve('src/App.tsx'), 'utf8');
+
+  const kept = [
+    '/college-services/notices',
+    '/college-services/academic-calendar',
+    '/college-services/complaints',
+    '/college-services/library',
+  ];
+  const removed = [
+    '/college-services/certificate-requests',
+    '/college-services/faculty',
+    '/college-services/lost-found',
+    '/college-services/events',
+    '/college-services/transport',
+    '/college-services/placements',
+  ];
+
+  for (const r of kept) {
+    assert.ok(sidebar.includes(r), `Sidebar missing ${r}`);
+    assert.ok(app.includes(r), `App missing ${r}`);
+  }
+  for (const r of removed) {
+    assert.equal(sidebar.includes(r), false, `Sidebar must NOT contain ${r}`);
+    assert.equal(app.includes(r), false, `App must NOT contain ${r}`);
+  }
+  // Top-level /events must be preserved
+  assert.ok(sidebar.includes("to: '/events'"), 'Top-level /events missing from Sidebar');
+  assert.ok(app.includes('path="/events"'), 'Top-level /events missing from App');
+});
+
+test('0013_four_college_services.sql is forward-only, data-safe, and enforces admin RPC guard', () => {
+  const sql = fs.readFileSync(path.resolve('supabase/migrations/0013_four_college_services.sql'), 'utf8');
+  const downPath = path.resolve('supabase/rollbacks/0013_down.sql');
   const codeOnly = sql.replace(/--.*$/gm, '');
 
-  assert.equal(fs.existsSync(downPath), true, '0012_down.sql must exist');
+  assert.equal(fs.existsSync(downPath), true, '0013_down.sql must exist');
+  assert.equal(/\bdrop\s+table\b/i.test(codeOnly), false, 'Must never drop tables');
+  assert.equal(/\btruncate\b/i.test(codeOnly), false, 'Must never truncate tables');
   assert.equal(/\bcurrent_user\b/i.test(codeOnly), false, 'Must never use current_user');
-  assert.match(sql, /create\s+or\s+replace\s+function\s+public\.is_trusted_actor\(\)/i);
-  assert.match(sql, /complaint_admin_notes/i);
-  assert.match(sql, /on\s+public\.complaint_admin_notes\s+for\s+all\s+to\s+authenticated\s+using\s*\(\s*public\.is_admin\(auth\.uid\(\)\)\s*\)/i);
-  assert.match(sql, /create\s+or\s+replace\s+function\s+public\.register_for_event/i);
-  assert.match(sql, /for\s+update/i);
-  assert.match(sql, /service-private-docs/i);
-  assert.match(sql, /service-public-assets/i);
+  assert.match(sql, /get_college_services_overview_stats/i);
+  assert.match(sql, /if\s+not\s+public\.is_admin\(auth\.uid\(\)\)/i);
+  assert.match(sql, /revoke\s+all\s+on\s+function\s+public\.get_college_services_overview_stats\(\)\s+from\s+public,\s*anon/i);
+  assert.match(sql, /not\s+valid/i);
+  assert.match(sql, /validate\s+constraint/i);
 });

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { CalendarRange, ChevronLeft, ChevronRight, Download } from 'lucide-react';
+import { CalendarRange, ChevronLeft, ChevronRight, Download, X } from 'lucide-react';
 import { useAuth } from '../../hooks/authContext';
 import { getSupabaseClient } from '../../lib/supabaseClient';
 import { ACADEMIC_CATEGORIES } from '../../lib/serviceHelpers';
@@ -14,7 +14,7 @@ import {
   type ServiceViewNavProps,
 } from './ServiceShared';
 
-type ViewMode = 'month' | 'week' | 'list';
+type ViewMode = 'month' | 'list';
 
 export function AcademicCalendarView(props: ServiceViewNavProps) {
   const supabase = getSupabaseClient();
@@ -23,7 +23,7 @@ export function AcademicCalendarView(props: ServiceViewNavProps) {
   const [viewMode, setViewMode] = useState<ViewMode>('month');
   const [cursor, setCursor] = useState(() => new Date());
   const [category, setCategory] = useState('All');
-  const [department, setDepartment] = useState('All');
+  const [selectedEvent, setSelectedEvent] = useState<AcademicEventRecord | null>(null);
   const [loading, setLoading] = useState(false);
   const [missingTable, setMissingTable] = useState(false);
 
@@ -51,22 +51,19 @@ export function AcademicCalendarView(props: ServiceViewNavProps) {
     void load();
   }, [load]);
 
-  const departments = useMemo(() => {
-    const set = new Set<string>(['All']);
-    for (const ev of events) {
-      if (ev.department && ev.department !== 'All') set.add(ev.department);
-    }
-    return Array.from(set);
-  }, [events]);
-
   const filtered = useMemo(
-    () =>
-      events.filter(
-        (ev) =>
-          (category === 'All' || ev.category === category) &&
-          (department === 'All' || ev.department === 'All' || ev.department === department),
-      ),
-    [events, category, department],
+    () => events.filter((ev) => category === 'All' || ev.category === category),
+    [events, category],
+  );
+
+  const upcomingEvents = useMemo(() => {
+    const now = Date.now();
+    return filtered.filter((ev) => Date.parse(ev.end_at) >= now).slice(0, 5);
+  }, [filtered]);
+
+  const officialPdfEvent = useMemo(
+    () => events.find((ev) => ev.attachment_path) ?? null,
+    [events],
   );
 
   // Month grid calculation
@@ -78,16 +75,6 @@ export function AcademicCalendarView(props: ServiceViewNavProps) {
     ...Array.from({ length: firstDay }, () => null),
     ...Array.from({ length: daysInMonth }, (_, i) => i + 1),
   ];
-
-  // Week range calculation
-  const weekStart = new Date(cursor);
-  weekStart.setDate(cursor.getDate() - cursor.getDay());
-  weekStart.setHours(0, 0, 0, 0);
-  const weekDays = Array.from({ length: 7 }, (_, i) => {
-    const d = new Date(weekStart);
-    d.setDate(weekStart.getDate() + i);
-    return d;
-  });
 
   const eventsOnDay = (date: Date) => {
     const dayStart = new Date(date.getFullYear(), date.getMonth(), date.getDate(), 0, 0, 0).getTime();
@@ -105,30 +92,42 @@ export function AcademicCalendarView(props: ServiceViewNavProps) {
     if (url) window.open(url, '_blank', 'noopener,noreferrer');
   };
 
+  const formatRange = (ev: AcademicEventRecord) => {
+    const start = new Date(ev.start_at);
+    const end = new Date(ev.end_at);
+    if (start.toDateString() === end.toDateString()) {
+      return `${start.toLocaleDateString()} · ${start.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    }
+    return `${start.toLocaleDateString()} – ${end.toLocaleDateString()}`;
+  };
+
   return (
     <ServiceShell
       title="Academic Calendar"
-      subtitle="Semester dates, examinations, holidays, and deadlines"
+      subtitle="Published examination dates, internal assessments, holidays, and academic schedules"
       icon={CalendarRange}
       loading={loading}
       onRefresh={() => void load()}
       {...props}
     >
-      <div className="space-y-4">
+      <div className="space-y-5">
         {missingTable && <MissingMigrationBanner />}
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="inline-flex rounded-xl border border-border bg-surface-elevated p-1 text-xs font-medium">
-            {(['month', 'week', 'list'] as const).map((m) => (
+            {([
+              { id: 'month', label: 'Calendar View' },
+              { id: 'list', label: 'List View' },
+            ] as const).map((m) => (
               <button
-                key={m}
+                key={m.id}
                 type="button"
-                onClick={() => setViewMode(m)}
-                className={`rounded-lg px-3 py-1 capitalize transition ${
-                  viewMode === m ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
+                onClick={() => setViewMode(m.id)}
+                className={`rounded-lg px-3 py-1 transition ${
+                  viewMode === m.id ? 'bg-accent text-white' : 'text-ink-muted hover:text-ink'
                 }`}
               >
-                {m}
+                {m.label}
               </button>
             ))}
           </div>
@@ -137,7 +136,7 @@ export function AcademicCalendarView(props: ServiceViewNavProps) {
             <select
               value={category}
               onChange={(e) => setCategory(e.target.value)}
-              aria-label="Filter by category"
+              aria-label="Filter academic events by category"
               className="rounded-xl border border-border bg-surface-elevated px-3 py-1.5 text-xs text-ink"
             >
               <option value="All">All categories</option>
@@ -145,21 +144,52 @@ export function AcademicCalendarView(props: ServiceViewNavProps) {
                 <option key={c} value={c}>{c}</option>
               ))}
             </select>
-            <select
-              value={department}
-              onChange={(e) => setDepartment(e.target.value)}
-              aria-label="Filter by department"
-              className="rounded-xl border border-border bg-surface-elevated px-3 py-1.5 text-xs text-ink"
-            >
-              {departments.map((d) => (
-                <option key={d} value={d}>{d === 'All' ? 'All departments' : d}</option>
-              ))}
-            </select>
+
+            {officialPdfEvent && (
+              <button
+                type="button"
+                onClick={() => void openAttachment(officialPdfEvent)}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent-hover"
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                Official Calendar PDF
+              </button>
+            )}
           </div>
         </div>
 
+        {/* Upcoming Events Summary */}
+        {!loading && upcomingEvents.length > 0 && (
+          <section className="space-y-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-subtle">
+              Upcoming Academic Events
+            </h2>
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+              {upcomingEvents.map((ev) => (
+                <button
+                  key={ev.id}
+                  type="button"
+                  onClick={() => setSelectedEvent(ev)}
+                  className="rounded-xl border border-border bg-surface-elevated p-3 text-left transition hover:border-accent/40"
+                >
+                  <span className="rounded-full bg-accent-soft px-2 py-0.5 text-[10px] font-medium text-accent">
+                    {ev.category}
+                  </span>
+                  <p className="mt-1.5 truncate text-xs font-semibold text-ink">{ev.title}</p>
+                  <p className="mt-0.5 text-[11px] text-ink-subtle">{formatRange(ev)}</p>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
         {loading ? (
           <ServiceLoading label="Loading academic calendar..." />
+        ) : filtered.length === 0 ? (
+          <ServiceEmpty
+            message="No academic calendar events published yet"
+            hint="Only verified dates and schedules uploaded and published by the administrator appear here."
+          />
         ) : viewMode === 'month' ? (
           <div className="rounded-2xl border border-border bg-surface-elevated p-4">
             <div className="mb-4 flex items-center justify-between">
@@ -207,13 +237,15 @@ export function AcademicCalendarView(props: ServiceViewNavProps) {
                     </p>
                     <div className="mt-1 space-y-0.5">
                       {dayEvents.slice(0, 2).map((ev) => (
-                        <div
+                        <button
                           key={ev.id}
+                          type="button"
+                          onClick={() => setSelectedEvent(ev)}
                           title={`${ev.title} (${ev.category})`}
-                          className="truncate rounded bg-blue-600/15 px-1 py-0.5 text-[10px] font-medium text-blue-700 dark:text-blue-300"
+                          className="block w-full truncate rounded bg-blue-600/15 px-1 py-0.5 text-left text-[10px] font-medium text-blue-700 hover:bg-blue-600/25 dark:text-blue-300"
                         >
                           {ev.title}
-                        </div>
+                        </button>
                       ))}
                       {dayEvents.length > 2 && (
                         <p className="text-[9px] text-ink-subtle">+{dayEvents.length - 2} more</p>
@@ -224,85 +256,34 @@ export function AcademicCalendarView(props: ServiceViewNavProps) {
               })}
             </div>
           </div>
-        ) : viewMode === 'week' ? (
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <button
-                type="button"
-                onClick={() => {
-                  const next = new Date(cursor);
-                  next.setDate(cursor.getDate() - 7);
-                  setCursor(next);
-                }}
-                className="rounded-lg border border-border px-2.5 py-1 text-xs text-ink-muted hover:text-ink"
-              >
-                Previous week
-              </button>
-              <span className="text-xs font-semibold text-ink">
-                {weekDays[0].toLocaleDateString()} – {weekDays[6].toLocaleDateString()}
-              </span>
-              <button
-                type="button"
-                onClick={() => {
-                  const next = new Date(cursor);
-                  next.setDate(cursor.getDate() + 7);
-                  setCursor(next);
-                }}
-                className="rounded-lg border border-border px-2.5 py-1 text-xs text-ink-muted hover:text-ink"
-              >
-                Next week
-              </button>
-            </div>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-7">
-              {weekDays.map((d) => {
-                const dayEvents = eventsOnDay(d);
-                return (
-                  <div key={d.toISOString()} className="rounded-xl border border-border bg-surface-elevated p-3">
-                    <p className="text-xs font-semibold text-ink">
-                      {d.toLocaleDateString('en-IN', { weekday: 'short', day: 'numeric', month: 'short' })}
-                    </p>
-                    <div className="mt-2 space-y-1.5">
-                      {dayEvents.length === 0 ? (
-                        <p className="text-[11px] text-ink-subtle">No events</p>
-                      ) : (
-                        dayEvents.map((ev) => (
-                          <div key={ev.id} className="rounded-lg border border-blue-500/30 bg-blue-500/10 p-2 text-[11px]">
-                            <p className="font-semibold text-ink">{ev.title}</p>
-                            <p className="text-ink-subtle">{ev.category}</p>
-                          </div>
-                        ))
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        ) : filtered.length === 0 ? (
-          <ServiceEmpty
-            message="No academic calendar entries published yet"
-            hint="Administrators can add semester dates, exams, holidays, and upload calendar PDFs from the Admin Console."
-          />
         ) : (
           <div className="space-y-2.5">
             {filtered.map((ev) => (
-              <article key={ev.id} className="rounded-2xl border border-border bg-surface-elevated p-4">
+              <article
+                key={ev.id}
+                onClick={() => setSelectedEvent(ev)}
+                className="cursor-pointer rounded-2xl border border-border bg-surface-elevated p-4 transition hover:border-accent/40"
+              >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-semibold text-ink">{ev.title}</h3>
                     <p className="mt-0.5 text-xs text-ink-subtle">
-                      {new Date(ev.start_at).toLocaleDateString()} – {new Date(ev.end_at).toLocaleDateString()} · {ev.department}
+                      {formatRange(ev)}
+                      {ev.department && ev.department !== 'All' ? ` · ${ev.department}` : ''}
                     </p>
                   </div>
                   <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-[11px] font-medium text-accent">
                     {ev.category}
                   </span>
                 </div>
-                {ev.description && <p className="mt-2 text-xs text-ink-muted">{ev.description}</p>}
+                {ev.description && <p className="mt-2 line-clamp-2 text-xs text-ink-muted">{ev.description}</p>}
                 {ev.attachment_path && (
                   <button
                     type="button"
-                    onClick={() => void openAttachment(ev)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void openAttachment(ev);
+                    }}
                     className="mt-3 inline-flex items-center gap-1 text-xs font-medium text-accent hover:underline"
                   >
                     <Download className="h-3.5 w-3.5" aria-hidden="true" />
@@ -314,6 +295,61 @@ export function AcademicCalendarView(props: ServiceViewNavProps) {
           </div>
         )}
       </div>
+
+      {/* Event Details Modal */}
+      {selectedEvent && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setSelectedEvent(null)}
+        >
+          <div
+            className="w-full max-w-lg rounded-2xl border border-border bg-surface p-6 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <span className="rounded-full bg-accent-soft px-2.5 py-0.5 text-[11px] font-medium text-accent">
+                  {selectedEvent.category}
+                </span>
+                <h2 className="mt-2 text-lg font-semibold text-ink">{selectedEvent.title}</h2>
+                <p className="mt-1 text-xs text-ink-subtle">
+                  {new Date(selectedEvent.start_at).toLocaleString()} – {new Date(selectedEvent.end_at).toLocaleString()}
+                </p>
+                {selectedEvent.department && selectedEvent.department !== 'All' && (
+                  <p className="mt-0.5 text-xs text-ink-subtle">Department: {selectedEvent.department}</p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setSelectedEvent(null)}
+                aria-label="Close event details"
+                className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-elevated hover:text-ink"
+              >
+                <X className="h-4 w-4" aria-hidden="true" />
+              </button>
+            </div>
+
+            <p className="mt-4 whitespace-pre-wrap text-sm leading-relaxed text-ink-muted">
+              {selectedEvent.description || 'No additional description provided.'}
+            </p>
+
+            {selectedEvent.attachment_path && (
+              <div className="mt-5 border-t border-border pt-4">
+                <button
+                  type="button"
+                  onClick={() => void openAttachment(selectedEvent)}
+                  className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover"
+                >
+                  <Download className="h-4 w-4" aria-hidden="true" />
+                  Download {selectedEvent.attachment_name ?? 'Calendar PDF'}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
     </ServiceShell>
   );
 }

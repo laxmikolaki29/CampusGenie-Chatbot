@@ -82,8 +82,8 @@ test('migration 0008 enforces lock_timeout, NOT VALID/VALIDATE, FK index, and an
   assert.match(sql, /revoke\s+all\s+on\s+table\s+public\.study_tests\s+from\s+public,\s*anon,\s*authenticated/i);
 });
 
-test('paired rollback scripts exist for migrations 0004 through 0012 outside migrations dir', () => {
-  for (const num of ['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0011', '0012']) {
+test('paired rollback scripts exist for migrations 0004 through 0013 outside migrations dir', () => {
+  for (const num of ['0004', '0005', '0006', '0007', '0008', '0009', '0010', '0011', '0012', '0013']) {
     const downPath = path.join(ROLLBACKS_DIR, `${num}_down.sql`);
     assert.equal(fs.existsSync(downPath), true, `Missing rollback script: ${downPath}`);
     const content = fs.readFileSync(downPath, 'utf8');

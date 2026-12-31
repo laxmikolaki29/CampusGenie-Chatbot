@@ -73,39 +73,14 @@ const AcademicCalendarView = lazy(() =>
     default: m.AcademicCalendarView,
   })),
 );
-const CertificateRequestsView = lazy(() =>
-  import('./components/services/CertificateRequestsView').then((m) => ({
-    default: m.CertificateRequestsView,
-  })),
-);
 const ComplaintsView = lazy(() =>
   import('./components/services/ComplaintsView').then((m) => ({
     default: m.ComplaintsView,
   })),
 );
-const FacultyDirectoryView = lazy(() =>
-  import('./components/services/FacultyDirectoryView').then((m) => ({
-    default: m.FacultyDirectoryView,
-  })),
-);
-const LostFoundView = lazy(() =>
-  import('./components/services/LostFoundView').then((m) => ({
-    default: m.LostFoundView,
-  })),
-);
-const TransportView = lazy(() =>
-  import('./components/services/TransportView').then((m) => ({
-    default: m.TransportView,
-  })),
-);
 const LibraryServicesView = lazy(() =>
   import('./components/services/LibraryServicesView').then((m) => ({
     default: m.LibraryServicesView,
-  })),
-);
-const PlacementsView = lazy(() =>
-  import('./components/services/PlacementsView').then((m) => ({
-    default: m.PlacementsView,
   })),
 );
 
@@ -1051,18 +1026,6 @@ function AppContent() {
               }
             />
             <Route
-              path="/college-services/events"
-              element={
-                <Suspense fallback={<RouteLoadingFallback />}>
-                  <CampusEventsView
-                    onOpenMobileMenu={shellControls.openMobileMenu}
-                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
-                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
-                  />
-                </Suspense>
-              }
-            />
-            <Route
               path="/college-services/notices"
               element={
                 <Suspense fallback={<RouteLoadingFallback />}>
@@ -1087,18 +1050,6 @@ function AppContent() {
               }
             />
             <Route
-              path="/college-services/certificate-requests"
-              element={
-                <Suspense fallback={<RouteLoadingFallback />}>
-                  <CertificateRequestsView
-                    onOpenMobileMenu={shellControls.openMobileMenu}
-                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
-                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
-                  />
-                </Suspense>
-              }
-            />
-            <Route
               path="/college-services/complaints"
               element={
                 <Suspense fallback={<RouteLoadingFallback />}>
@@ -1111,58 +1062,10 @@ function AppContent() {
               }
             />
             <Route
-              path="/college-services/faculty"
-              element={
-                <Suspense fallback={<RouteLoadingFallback />}>
-                  <FacultyDirectoryView
-                    onOpenMobileMenu={shellControls.openMobileMenu}
-                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
-                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
-                  />
-                </Suspense>
-              }
-            />
-            <Route
-              path="/college-services/lost-found"
-              element={
-                <Suspense fallback={<RouteLoadingFallback />}>
-                  <LostFoundView
-                    onOpenMobileMenu={shellControls.openMobileMenu}
-                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
-                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
-                  />
-                </Suspense>
-              }
-            />
-            <Route
-              path="/college-services/transport"
-              element={
-                <Suspense fallback={<RouteLoadingFallback />}>
-                  <TransportView
-                    onOpenMobileMenu={shellControls.openMobileMenu}
-                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
-                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
-                  />
-                </Suspense>
-              }
-            />
-            <Route
               path="/college-services/library"
               element={
                 <Suspense fallback={<RouteLoadingFallback />}>
                   <LibraryServicesView
-                    onOpenMobileMenu={shellControls.openMobileMenu}
-                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
-                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
-                  />
-                </Suspense>
-              }
-            />
-            <Route
-              path="/college-services/placements"
-              element={
-                <Suspense fallback={<RouteLoadingFallback />}>
-                  <PlacementsView
                     onOpenMobileMenu={shellControls.openMobileMenu}
                     isSidebarCollapsed={shellControls.isSidebarCollapsed}
                     onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}

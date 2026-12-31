@@ -1,6 +1,9 @@
 /**
- * Pure helpers for CampusGenie College Services validation, CSV export,
- * date overlap detection, and status badge styling.
+ * Pure helpers for CampusGenie's 4 active College Services:
+ *   1. Notice Board
+ *   2. Academic Calendar
+ *   3. Complaint Management
+ *   4. Library Services
  */
 
 export const MAX_SERVICE_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -9,47 +12,26 @@ export const NOTICE_CATEGORIES = [
   'General',
   'Examination',
   'Academic',
-  'Departmental',
   'Events',
-  'Placement',
-  'Administrative',
+  'Important Announcements',
 ] as const;
 
 export const ACADEMIC_CATEGORIES = [
-  'Semester',
   'Examination',
+  'Internal Assessment',
+  'Semester',
   'Holiday',
+  'College Events',
   'Assignment Deadline',
-  'Registration Deadline',
-  'College Event',
-  'Academic',
-] as const;
-
-export const CERTIFICATE_TYPES = [
-  'Bonafide Certificate',
-  'Transfer Certificate',
-  'Character Certificate',
-  'Study Certificate',
-  'Course Completion Certificate',
-  'Other',
-] as const;
-
-export const CERTIFICATE_STATUSES = [
-  'Submitted',
-  'Under Review',
-  'Processing',
-  'Approved',
-  'Rejected',
-  'Ready for Collection',
-  'Completed',
+  'Registration',
+  'Other Academic Activities',
 ] as const;
 
 export const COMPLAINT_CATEGORIES = [
   'Infrastructure',
-  'Hostel',
-  'Transportation',
   'Academics',
-  'Faculty',
+  'Transportation',
+  'Hostel',
   'Library',
   'IT Services',
   'Other',
@@ -60,41 +42,32 @@ export const COMPLAINT_PRIORITIES = ['Low', 'Medium', 'High', 'Urgent'] as const
 export const COMPLAINT_STATUSES = [
   'Submitted',
   'Under Review',
-  'Assigned',
   'In Progress',
   'Resolved',
-  'Closed',
   'Rejected',
 ] as const;
 
-export const LOST_FOUND_CATEGORIES = [
-  'Electronics',
-  'Books & Notes',
-  'ID / Cards',
-  'Keys',
-  'Clothing',
-  'Bags',
-  'Accessories',
-  'Other',
+export const LIBRARY_AVAILABILITY_STATUSES = [
+  'Available',
+  'Limited',
+  'Unavailable',
 ] as const;
 
-export const LOST_FOUND_STATUSES = [
-  'Pending Approval',
-  'Published',
-  'Claim Requested',
-  'Under Verification',
-  'Returned',
-  'Closed',
-] as const;
-
-export const PLACEMENT_APP_STATUSES = [
-  'Applied',
-  'Under Review',
-  'Shortlisted',
-  'Interview Scheduled',
-  'Selected',
-  'Rejected',
-] as const;
+export function deriveLibraryAvailabilityStatus(
+  availableCopies: number,
+  explicitStatus?: string | null,
+): 'Available' | 'Limited' | 'Unavailable' {
+  if (
+    explicitStatus === 'Available' ||
+    explicitStatus === 'Limited' ||
+    explicitStatus === 'Unavailable'
+  ) {
+    return explicitStatus;
+  }
+  if (availableCopies <= 0) return 'Unavailable';
+  if (availableCopies <= 2) return 'Limited';
+  return 'Available';
+}
 
 export function sanitizeServiceFileName(name: string): string {
   const cleaned = name
@@ -109,7 +82,10 @@ export function sanitizeServiceFileName(name: string): string {
 export async function validateServiceUploadFile(
   file: File,
   allowedExtensions: readonly string[] = ['pdf', 'jpg', 'jpeg', 'png'],
-): Promise<{ valid: true; ext: string; mimeType: string; safeName: string } | { valid: false; error: string }> {
+): Promise<
+  | { valid: true; ext: string; mimeType: string; safeName: string }
+  | { valid: false; error: string }
+> {
   const lower = file.name.trim().toLowerCase();
   const ext = lower.split('.').pop() ?? '';
   if (!allowedExtensions.includes(ext)) {
@@ -209,13 +185,13 @@ export function buildCsvContent(headers: string[], rows: unknown[][]): string {
 
 export function statusBadgeTone(status: string): string {
   const s = status.toLowerCase();
-  if (/(approved|published|selected|resolved|completed|verified|returned|ready for collection|registered)/.test(s)) {
+  if (/(approved|published|resolved|available)/.test(s) && !s.includes('unavailable')) {
     return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300';
   }
-  if (/(rejected|closed|cancelled|expired)/.test(s)) {
+  if (/(rejected|unpublished|unavailable|expired)/.test(s)) {
     return 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300';
   }
-  if (/(pending|processing|under review|under verification|assigned|in progress|shortlisted|interview|claim|requested)/.test(s)) {
+  if (/(under review|in progress|limited|draft)/.test(s)) {
     return 'border-amber-500/30 bg-amber-500/10 text-amber-700 dark:text-amber-300';
   }
   return 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300';

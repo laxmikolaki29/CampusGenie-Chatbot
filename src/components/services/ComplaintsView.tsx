@@ -2,12 +2,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { ClipboardList, Loader2, Upload } from 'lucide-react';
 import { useAuth } from '../../hooks/authContext';
 import { getSupabaseClient } from '../../lib/supabaseClient';
-import { COMPLAINT_CATEGORIES, COMPLAINT_PRIORITIES } from '../../lib/serviceHelpers';
-import type {
-  ComplaintCategory,
-  ComplaintPriority,
-  ComplaintRecord,
-} from '../../types/collegeServices';
+import { COMPLAINT_CATEGORIES } from '../../lib/serviceHelpers';
+import type { ComplaintCategory, ComplaintRecord } from '../../types/collegeServices';
 import {
   isTableMissingError,
   MissingMigrationBanner,
@@ -31,7 +27,6 @@ export function ComplaintsView(props: ServiceViewNavProps) {
 
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<ComplaintCategory>('Infrastructure');
-  const [priority, setPriority] = useState<ComplaintPriority>('Medium');
   const [description, setDescription] = useState('');
   const [file, setFile] = useState<File | null>(null);
   const [followupDrafts, setFollowupDrafts] = useState<Record<string, string>>({});
@@ -74,6 +69,7 @@ export function ComplaintsView(props: ServiceViewNavProps) {
           ownerId: user.id,
           folder: 'complaints',
           file,
+          allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png'],
         });
         if ('error' in up) {
           setNotice({ kind: 'error', text: up.error });
@@ -87,7 +83,7 @@ export function ComplaintsView(props: ServiceViewNavProps) {
         user_id: user.id,
         title: title.trim(),
         category,
-        priority,
+        priority: 'Medium',
         description: description.trim(),
         attachment_path: attachmentPath,
         attachment_name: attachmentName,
@@ -101,7 +97,10 @@ export function ComplaintsView(props: ServiceViewNavProps) {
       setTitle('');
       setDescription('');
       setFile(null);
-      setNotice({ kind: 'success', text: 'Complaint submitted privately. Only you and authorized admins can view it.' });
+      setNotice({
+        kind: 'success',
+        text: 'Complaint submitted securely. Only you and the administrator can view it.',
+      });
       await load();
     } finally {
       setSubmitting(false);
@@ -124,14 +123,14 @@ export function ComplaintsView(props: ServiceViewNavProps) {
       return;
     }
     setFollowupDrafts((p) => ({ ...p, [item.id]: '' }));
-    setNotice({ kind: 'success', text: 'Additional information added.' });
+    setNotice({ kind: 'success', text: 'Additional information added to your complaint.' });
     await load();
   };
 
   return (
     <ServiceShell
       title="Complaint Management"
-      subtitle="Submit and track private campus grievances securely"
+      subtitle="Submit complaints directly to the Admin and track responses securely"
       icon={ClipboardList}
       loading={loading}
       onRefresh={() => void load()}
@@ -148,10 +147,10 @@ export function ComplaintsView(props: ServiceViewNavProps) {
         >
           <h2 className="text-sm font-semibold text-ink">Submit a Complaint</h2>
           <p className="text-xs text-ink-subtle">
-            Strict privacy: complaints are visible only to you and authorized administrators.
+            Privacy protected: complaints are visible strictly to you and the administrator.
           </p>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div className="sm:col-span-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="sm:col-span-2">
               <input
                 required
                 value={title}
@@ -172,22 +171,10 @@ export function ComplaintsView(props: ServiceViewNavProps) {
                 ))}
               </select>
             </div>
-            <div>
-              <select
-                value={priority}
-                onChange={(e) => setPriority(e.target.value as ComplaintPriority)}
-                aria-label="Complaint priority"
-                className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
-              >
-                {COMPLAINT_PRIORITIES.map((p) => (
-                  <option key={p} value={p}>{p} Priority</option>
-                ))}
-              </select>
-            </div>
             <div className="flex items-center">
               <label className="flex w-full cursor-pointer items-center gap-1.5 rounded-xl border border-dashed border-border bg-surface px-3 py-2 text-xs text-ink-muted hover:border-accent/40">
                 <Upload className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">{file ? file.name : 'Attach evidence (optional)'}</span>
+                <span className="truncate">{file ? file.name : 'Upload supporting image/PDF (optional)'}</span>
                 <input
                   type="file"
                   accept=".pdf,.jpg,.jpeg,.png"
@@ -196,13 +183,14 @@ export function ComplaintsView(props: ServiceViewNavProps) {
                 />
               </label>
             </div>
-            <div className="sm:col-span-3">
+            <div className="sm:col-span-2">
               <textarea
                 required
+                minLength={5}
                 rows={3}
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
-                placeholder="Describe the issue clearly..."
+                placeholder="Describe the problem clearly..."
                 className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-ink"
               />
             </div>
@@ -218,27 +206,29 @@ export function ComplaintsView(props: ServiceViewNavProps) {
         </form>
 
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold text-ink">My Complaints</h2>
+          <h2 className="text-sm font-semibold text-ink">My Submitted Complaints</h2>
           {loading ? (
             <ServiceLoading />
           ) : items.length === 0 ? (
-            <ServiceEmpty message="No complaints submitted" />
+            <ServiceEmpty
+              message="No complaints submitted yet"
+              hint="Submit a complaint above to notify the administrator."
+            />
           ) : (
             items.map((item) => (
-              <article key={item.id} className="rounded-2xl border border-border bg-surface-elevated p-4 space-y-2.5">
+              <article key={item.id} className="space-y-2.5 rounded-2xl border border-border bg-surface-elevated p-4">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-semibold text-ink">{item.title}</h3>
                     <p className="text-xs text-ink-subtle">
-                      {item.category} · {item.priority} Priority
-                      {item.assigned_department ? ` · Assigned: ${item.assigned_department}` : ''}
-                      {' · '}
-                      {new Date(item.created_at).toLocaleDateString()}
+                      {item.category} · Submitted {new Date(item.created_at).toLocaleDateString()}
                     </p>
                   </div>
                   <StatusPill status={item.status} />
                 </div>
-                <p className="text-xs leading-relaxed text-ink-muted">{item.description}</p>
+
+                <p className="whitespace-pre-wrap text-xs leading-relaxed text-ink-muted">{item.description}</p>
+
                 {item.attachment_path && (
                   <button
                     type="button"
@@ -251,24 +241,34 @@ export function ComplaintsView(props: ServiceViewNavProps) {
                     View attachment ({item.attachment_name ?? 'file'})
                   </button>
                 )}
+
+                {item.status === 'Rejected' && item.rejection_reason && (
+                  <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-3 text-xs text-ink">
+                    <p className="font-semibold text-rose-700 dark:text-rose-300">Rejection Explanation</p>
+                    <p className="mt-1 whitespace-pre-wrap text-ink-muted">{item.rejection_reason}</p>
+                  </div>
+                )}
+
                 {item.admin_response && (
                   <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-3 text-xs text-ink">
                     <p className="font-semibold text-emerald-700 dark:text-emerald-300">Admin Response</p>
                     <p className="mt-1 whitespace-pre-wrap text-ink-muted">{item.admin_response}</p>
                   </div>
                 )}
+
                 {item.student_followup && (
                   <div className="rounded-xl border border-border bg-surface p-3 text-xs">
-                    <p className="font-semibold text-ink">Your Follow-up Notes</p>
+                    <p className="font-semibold text-ink">Additional Information You Provided</p>
                     <p className="mt-1 whitespace-pre-wrap text-ink-muted">{item.student_followup}</p>
                   </div>
                 )}
-                {!['Closed', 'Rejected'].includes(item.status) && (
+
+                {!['Resolved', 'Rejected'].includes(item.status) && (
                   <div className="flex gap-2 pt-1">
                     <input
                       value={followupDrafts[item.id] ?? ''}
                       onChange={(e) => setFollowupDrafts((p) => ({ ...p, [item.id]: e.target.value }))}
-                      placeholder="Add additional information..."
+                      placeholder="Provide additional information..."
                       className="min-w-0 flex-1 rounded-lg border border-border bg-surface px-3 py-1.5 text-xs text-ink"
                     />
                     <button
@@ -276,7 +276,7 @@ export function ComplaintsView(props: ServiceViewNavProps) {
                       onClick={() => void submitFollowup(item)}
                       className="rounded-lg border border-border bg-surface px-3 py-1.5 text-xs font-medium text-ink hover:border-accent/40 hover:text-accent"
                     >
-                      Add
+                      Add Info
                     </button>
                   </div>
                 )}

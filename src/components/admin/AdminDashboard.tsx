@@ -31,6 +31,7 @@ import type {
   DocumentRecord,
   EventRecord,
 } from '../../types/database';
+import type { CollegeServicesOverviewStats } from '../../types/collegeServices';
 import { DocumentStatusBadge, ShareStatusBadge } from '../library/StatusBadge';
 import { DocumentPreviewModal } from '../library/DocumentPreviewModal';
 import { UploadModal } from '../library/UploadModal';
@@ -61,6 +62,7 @@ export function AdminDashboard({
   const [tab, setTab] = useState<AdminTab>('overview');
   const [docFilter, setDocFilter] = useState<'pending' | 'shared' | 'all'>('pending');
   const [stats, setStats] = useState<AdminOverviewStats | null>(null);
+  const [serviceStats, setServiceStats] = useState<CollegeServicesOverviewStats | null>(null);
   const [analytics, setAnalytics] = useState<AdminUsageAnalytics | null>(null);
   const [analyticsRange, setAnalyticsRange] = useState<DateRangeKey>('30d');
   const [analyticsLoading, setAnalyticsLoading] = useState(false);
@@ -98,6 +100,30 @@ export function AdminDashboard({
       }
       if (docsRes.data) setAllDocs(docsRes.data as DocumentRecord[]);
       if (eventsRes.data) setEvents(eventsRes.data as EventRecord[]);
+
+      // Load live aggregate College Services overview stats (4 active services)
+      const svcRpc = await supabase.rpc('get_college_services_overview_stats');
+      if (svcRpc.data && Array.isArray(svcRpc.data) && svcRpc.data[0]) {
+        setServiceStats(svcRpc.data[0] as CollegeServicesOverviewStats);
+      } else {
+        const nowIso = new Date().toISOString();
+        const [nC, eC, cTot, cPend, cRes, bC] = await Promise.all([
+          supabase.from('notices').select('id', { count: 'exact', head: true }).eq('status', 'published'),
+          supabase.from('academic_events').select('id', { count: 'exact', head: true }).eq('status', 'published').gte('end_at', nowIso),
+          supabase.from('complaints').select('id', { count: 'exact', head: true }),
+          supabase.from('complaints').select('id', { count: 'exact', head: true }).in('status', ['Submitted', 'Under Review', 'In Progress']),
+          supabase.from('complaints').select('id', { count: 'exact', head: true }).eq('status', 'Resolved'),
+          supabase.from('library_books').select('id', { count: 'exact', head: true }),
+        ]);
+        setServiceStats({
+          published_notices: nC.count ?? 0,
+          upcoming_academic_events: eC.count ?? 0,
+          total_complaints: cTot.count ?? 0,
+          pending_complaints: cPend.count ?? 0,
+          resolved_complaints: cRes.count ?? 0,
+          total_books: bC.count ?? 0,
+        });
+      }
     } finally {
       setLoading(false);
     }
@@ -358,6 +384,39 @@ export function AdminDashboard({
                   <p className="mt-2 text-2xl font-semibold text-ink">{card.value}</p>
                 </div>
               ))}
+            </div>
+
+            <div className="rounded-2xl border border-border bg-surface p-4">
+              <div className="mb-3 flex items-center justify-between">
+                <h2 className="text-xs font-semibold uppercase tracking-wider text-ink-subtle">
+                  College Services Summary
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => setTab('services')}
+                  className="text-xs font-medium text-accent hover:underline"
+                >
+                  Manage services
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+                {[
+                  { label: 'Published Notices', value: serviceStats?.published_notices ?? 0 },
+                  { label: 'Upcoming Events', value: serviceStats?.upcoming_academic_events ?? 0 },
+                  { label: 'Total Complaints', value: serviceStats?.total_complaints ?? 0 },
+                  { label: 'Pending Complaints', value: serviceStats?.pending_complaints ?? 0 },
+                  { label: 'Resolved Complaints', value: serviceStats?.resolved_complaints ?? 0 },
+                  { label: 'Library Books', value: serviceStats?.total_books ?? 0 },
+                ].map((card) => (
+                  <div
+                    key={card.label}
+                    className="rounded-xl border border-border bg-surface-elevated p-3"
+                  >
+                    <p className="text-[11px] text-ink-muted">{card.label}</p>
+                    <p className="mt-1 text-xl font-semibold text-ink">{card.value}</p>
+                  </div>
+                ))}
+              </div>
             </div>
 
             <CompactDailyUsageChart
@@ -625,8 +684,13 @@ export function AdminDashboard({
           </div>
         )}
 
-        {/* College Services Management (all 10 services) */}
-        {tab === 'services' && <AdminServicesManager onNotify={setMessage} />}
+        {/* College Services Management (4 active services) */}
+        {tab === 'services' && (
+          <AdminServicesManager
+            onNotify={setMessage}
+            onDataChanged={() => void loadAdminData()}
+          />
+        )}
 
         {/* Aggregate Usage (NO private messages or secrets) */}
         {tab === 'usage' && (

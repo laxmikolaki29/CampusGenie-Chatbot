@@ -2,11 +2,8 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { BookMarked, Download, Search } from 'lucide-react';
 import { useAuth } from '../../hooks/authContext';
 import { getSupabaseClient } from '../../lib/supabaseClient';
-import type {
-  BookReservationRecord,
-  LibraryBookRecord,
-  LibraryInfoRecord,
-} from '../../types/collegeServices';
+import { deriveLibraryAvailabilityStatus } from '../../lib/serviceHelpers';
+import type { LibraryBookRecord, LibraryInfoRecord } from '../../types/collegeServices';
 import {
   isTableMissingError,
   MissingMigrationBanner,
@@ -22,11 +19,10 @@ export function LibraryServicesView(props: ServiceViewNavProps) {
   const supabase = getSupabaseClient();
   const { user } = useAuth();
   const [books, setBooks] = useState<LibraryBookRecord[]>([]);
-  const [reservations, setReservations] = useState<BookReservationRecord[]>([]);
   const [info, setInfo] = useState<LibraryInfoRecord | null>(null);
-  const [tab, setTab] = useState<'catalog' | 'reservations' | 'rules'>('catalog');
+  const [tab, setTab] = useState<'catalog' | 'info'>('catalog');
   const [search, setSearch] = useState('');
-  const [subject, setSubject] = useState('All');
+  const [category, setCategory] = useState('All');
   const [loading, setLoading] = useState(false);
   const [missingTable, setMissingTable] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
@@ -36,13 +32,8 @@ export function LibraryServicesView(props: ServiceViewNavProps) {
     setLoading(true);
     setMissingTable(false);
     try {
-      const [bRes, rRes, iRes] = await Promise.all([
+      const [bRes, iRes] = await Promise.all([
         supabase.from('library_books').select('*').order('title', { ascending: true }),
-        supabase
-          .from('book_reservations')
-          .select('*')
-          .eq('user_id', user.id)
-          .order('created_at', { ascending: false }),
         supabase.from('library_info').select('*').eq('id', 1).maybeSingle(),
       ]);
       if (isTableMissingError(bRes.error)) {
@@ -50,7 +41,6 @@ export function LibraryServicesView(props: ServiceViewNavProps) {
         return;
       }
       if (bRes.data) setBooks(bRes.data as LibraryBookRecord[]);
-      if (rRes.data) setReservations(rRes.data as BookReservationRecord[]);
       if (iRes.data) setInfo(iRes.data as LibraryInfoRecord);
     } finally {
       setLoading(false);
@@ -61,44 +51,19 @@ export function LibraryServicesView(props: ServiceViewNavProps) {
     void load();
   }, [load]);
 
-  const handleReserve = async (book: LibraryBookRecord) => {
-    if (!supabase || !user) return;
-    const { error } = await supabase.from('book_reservations').insert({
-      book_id: book.id,
-      user_id: user.id,
-      status: 'Requested',
-    });
-    if (error) {
-      setNotice({ kind: 'error', text: error.message });
-      return;
+  const categories = useMemo(() => {
+    const vals = new Set<string>();
+    for (const b of books) {
+      if (b.subject) vals.add(b.subject);
+      if (b.category && b.category !== b.subject) vals.add(b.category);
     }
-    setNotice({ kind: 'success', text: `Reservation request submitted for "${book.title}".` });
-    await load();
-  };
-
-  const handleCancelReservation = async (id: string) => {
-    if (!supabase || !user) return;
-    const { error } = await supabase
-      .from('book_reservations')
-      .delete()
-      .eq('id', id)
-      .eq('user_id', user.id);
-    if (!error) {
-      setNotice({ kind: 'success', text: 'Reservation cancelled.' });
-      await load();
-    }
-  };
-
-  const subjects = useMemo(
-    () => ['All', ...Array.from(new Set(books.map((b) => b.subject).filter(Boolean))).sort()],
-    [books],
-  );
-  const bookById = useMemo(() => new Map(books.map((b) => [b.id, b])), [books]);
+    return ['All', ...Array.from(vals).sort()];
+  }, [books]);
 
   const filteredBooks = useMemo(() => {
     const q = search.trim().toLowerCase();
     return books.filter((b) => {
-      if (subject !== 'All' && b.subject !== subject) return false;
+      if (category !== 'All' && b.subject !== category && b.category !== category) return false;
       if (!q) return true;
       return (
         b.title.toLowerCase().includes(q) ||
@@ -106,12 +71,22 @@ export function LibraryServicesView(props: ServiceViewNavProps) {
         b.isbn.toLowerCase().includes(q)
       );
     });
-  }, [books, search, subject]);
+  }, [books, search, category]);
+
+  const hasLibraryInfo = Boolean(
+    info &&
+      (info.timings ||
+        info.rules ||
+        info.borrowing_guidelines ||
+        info.resources ||
+        info.announcement ||
+        info.guideline_path),
+  );
 
   return (
     <ServiceShell
       title="Library Services"
-      subtitle="Search verified catalog availability, reserve books, and view library rules"
+      subtitle="Search the library catalogue, check availability, and view opening hours & guidelines"
       icon={BookMarked}
       loading={loading}
       onRefresh={() => void load()}
@@ -124,9 +99,8 @@ export function LibraryServicesView(props: ServiceViewNavProps) {
 
         <div className="inline-flex rounded-xl border border-border bg-surface-elevated p-1 text-xs font-medium">
           {([
-            { id: 'catalog', label: 'Book Catalog' },
-            { id: 'reservations', label: `My Reservations (${reservations.length})` },
-            { id: 'rules', label: 'Timings & Rules' },
+            { id: 'catalog', label: 'Search Books' },
+            { id: 'info', label: 'Library Information' },
           ] as const).map((t) => (
             <button
               key={t.id}
@@ -142,130 +116,105 @@ export function LibraryServicesView(props: ServiceViewNavProps) {
         </div>
 
         {loading ? (
-          <ServiceLoading />
+          <ServiceLoading label="Loading library data..." />
         ) : tab === 'catalog' ? (
           <div className="space-y-4">
             <div className="flex flex-col gap-2.5 sm:flex-row">
               <div className="relative flex-1">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle" aria-hidden="true" />
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-subtle"
+                  aria-hidden="true"
+                />
                 <input
                   type="search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search by title, author, or ISBN..."
+                  placeholder="Search by book title, author, or ISBN..."
                   className="w-full rounded-xl border border-border bg-surface-elevated py-2 pl-9 pr-3 text-sm text-ink"
                 />
               </div>
               <select
-                value={subject}
-                onChange={(e) => setSubject(e.target.value)}
-                aria-label="Filter by subject"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                aria-label="Filter by subject or category"
                 className="rounded-xl border border-border bg-surface-elevated px-3 py-2 text-sm text-ink"
               >
-                {subjects.map((s) => (
-                  <option key={s} value={s}>{s === 'All' ? 'All subjects' : s}</option>
+                {categories.map((s) => (
+                  <option key={s} value={s}>{s === 'All' ? 'All subjects / categories' : s}</option>
                 ))}
               </select>
             </div>
 
             {filteredBooks.length === 0 ? (
               <ServiceEmpty
-                message="No books in catalog yet"
-                hint="Book availability is strictly pulled from verified database records added by library admins."
+                message={books.length === 0 ? 'No books have been added to the library catalogue yet' : 'No matching books found'}
+                hint="Only verified book records and availability maintained by the administrator appear here."
               />
             ) : (
               <div className="grid gap-3 sm:grid-cols-2">
-                {filteredBooks.map((book) => (
-                  <article key={book.id} className="rounded-2xl border border-border bg-surface-elevated p-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <h3 className="text-sm font-semibold text-ink">{book.title}</h3>
-                        <p className="text-xs text-ink-muted">{book.author}</p>
+                {filteredBooks.map((book) => {
+                  const status = deriveLibraryAvailabilityStatus(
+                    book.available_copies,
+                    book.availability_status,
+                  );
+                  return (
+                    <article key={book.id} className="rounded-2xl border border-border bg-surface-elevated p-4">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-semibold text-ink">{book.title}</h3>
+                          <p className="text-xs text-ink-muted">{book.author}</p>
+                        </div>
+                        <StatusPill status={status} />
                       </div>
-                      <span
-                        className={`shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${
-                          book.available_copies > 0
-                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                            : 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
-                        }`}
-                      >
-                        {book.available_copies} / {book.total_copies} available
-                      </span>
-                    </div>
-                    <p className="mt-2 text-[11px] text-ink-subtle">
-                      {book.subject || 'General'} · {book.category}
-                      {book.isbn ? ` · ISBN: ${book.isbn}` : ''}
-                      {book.shelf_location ? ` · Shelf: ${book.shelf_location}` : ''}
-                    </p>
-                    <button
-                      type="button"
-                      disabled={book.available_copies <= 0}
-                      onClick={() => void handleReserve(book)}
-                      className="mt-3 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      {book.available_copies > 0 ? 'Request Reservation' : 'Currently Unavailable'}
-                    </button>
-                  </article>
-                ))}
+                      <div className="mt-2.5 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-ink-subtle">
+                        <span>{book.subject || book.category || 'General'}</span>
+                        {book.isbn && <span>ISBN: {book.isbn}</span>}
+                        <span>
+                          Copies available: <strong className="text-ink">{book.available_copies}</strong> / {book.total_copies}
+                        </span>
+                        {book.shelf_location && <span>Shelf: {book.shelf_location}</span>}
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             )}
           </div>
-        ) : tab === 'reservations' ? (
-          reservations.length === 0 ? (
-            <ServiceEmpty message="No reservations or issued books found" />
-          ) : (
-            <div className="space-y-2.5">
-              {reservations.map((res) => {
-                const book = bookById.get(res.book_id);
-                return (
-                  <article key={res.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface-elevated p-4">
-                    <div>
-                      <p className="text-sm font-semibold text-ink">{book?.title ?? 'Library Book'}</p>
-                      <p className="text-xs text-ink-subtle">
-                        Requested {new Date(res.created_at).toLocaleDateString()}
-                        {res.due_date ? ` · Due: ${res.due_date}` : ''}
-                      </p>
-                      {res.admin_note && <p className="mt-1 text-xs text-ink-muted">{res.admin_note}</p>}
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <StatusPill status={res.status} />
-                      {res.status === 'Requested' && (
-                        <button
-                          type="button"
-                          onClick={() => void handleCancelReservation(res.id)}
-                          className="rounded-lg border border-rose-500/40 px-2.5 py-1 text-[11px] text-rose-600"
-                        >
-                          Cancel
-                        </button>
-                      )}
-                    </div>
-                  </article>
-                );
-              })}
-            </div>
-          )
-        ) : !info || (!info.timings && !info.rules && !info.announcement && !info.guideline_path) ? (
+        ) : !hasLibraryInfo || !info ? (
           <ServiceEmpty
-            message="Library timings & rules have not been published yet"
-            hint="Library administrators can publish official timings, borrowing rules, and guideline PDFs from the Admin Console."
+            message="Library information has not been published yet"
+            hint="The administrator can add library opening hours, rules, borrowing guidelines, resources, announcements, and PDF guidelines from the Admin Console."
           />
         ) : (
-          <div className="space-y-3 rounded-2xl border border-border bg-surface-elevated p-5 text-sm">
+          <div className="space-y-4 rounded-2xl border border-border bg-surface-elevated p-5 text-sm">
             {info.announcement && (
               <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 px-3.5 py-2.5 text-xs text-amber-800 dark:text-amber-200">
+                <span className="font-semibold">Announcement: </span>
                 {info.announcement}
               </div>
             )}
             {info.timings && (
               <div>
-                <h3 className="font-semibold text-ink">Library Timings</h3>
-                <p className="mt-1 whitespace-pre-wrap text-xs text-ink-muted">{info.timings}</p>
+                <h3 className="font-semibold text-ink">Library Opening Hours</h3>
+                <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-ink-muted">{info.timings}</p>
               </div>
             )}
             {info.rules && (
               <div>
-                <h3 className="font-semibold text-ink">Borrowing Rules</h3>
-                <p className="mt-1 whitespace-pre-wrap text-xs text-ink-muted">{info.rules}</p>
+                <h3 className="font-semibold text-ink">Library Rules</h3>
+                <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-ink-muted">{info.rules}</p>
+              </div>
+            )}
+            {info.borrowing_guidelines && (
+              <div>
+                <h3 className="font-semibold text-ink">Borrowing Guidelines</h3>
+                <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-ink-muted">{info.borrowing_guidelines}</p>
+              </div>
+            )}
+            {info.resources && (
+              <div>
+                <h3 className="font-semibold text-ink">Available Library Resources</h3>
+                <p className="mt-1 whitespace-pre-wrap text-xs leading-relaxed text-ink-muted">{info.resources}</p>
               </div>
             )}
             {info.guideline_path && (
@@ -273,12 +222,16 @@ export function LibraryServicesView(props: ServiceViewNavProps) {
                 type="button"
                 onClick={async () => {
                   const url = await openSignedServiceFile('service-public-assets', info.guideline_path!);
-                  if (url) window.open(url, '_blank', 'noopener,noreferrer');
+                  if (!url) {
+                    setNotice({ kind: 'error', text: 'Could not open library guidelines PDF.' });
+                    return;
+                  }
+                  window.open(url, '_blank', 'noopener,noreferrer');
                 }}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-3.5 py-2 text-xs font-semibold text-white"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
-                {info.guideline_name ?? 'Download Guidelines PDF'}
+                Download {info.guideline_name ?? 'Library Guidelines PDF'}
               </button>
             )}
           </div>

@@ -1,36 +1,32 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   BookMarked,
-  Briefcase,
-  Building2,
-  CalendarDays,
   CalendarRange,
   ClipboardList,
   Download,
-  FileBadge2,
   Megaphone,
-  PartyPopper,
-  SearchCheck,
+  Pencil,
   Trash2,
-  Users,
 } from 'lucide-react';
 import { useAuth } from '../../hooks/authContext';
 import { getSupabaseClient } from '../../lib/supabaseClient';
 import {
   ACADEMIC_CATEGORIES,
-  CERTIFICATE_STATUSES,
+  COMPLAINT_CATEGORIES,
   COMPLAINT_STATUSES,
+  deriveLibraryAvailabilityStatus,
   hasDateOverlap,
+  LIBRARY_AVAILABILITY_STATUSES,
   NOTICE_CATEGORIES,
 } from '../../lib/serviceHelpers';
 import type {
   AcademicEventCategory,
   AcademicEventRecord,
-  CertificateRequestRecord,
-  CertificateStatus,
   ComplaintRecord,
   ComplaintStatus,
-  FacultyRecord,
+  LibraryAvailabilityStatus,
+  LibraryBookRecord,
+  LibraryInfoRecord,
   NoticeCategory,
   NoticeRecord,
 } from '../../types/collegeServices';
@@ -42,133 +38,131 @@ import {
   StatusPill,
   uploadServiceAttachment,
 } from '../services/ServiceShared';
-import { AdminServicesOperations } from './AdminServicesOperations';
 
-type ServiceAdminTab =
-  | 'notices'
-  | 'calendar'
-  | 'certificates'
-  | 'complaints'
-  | 'faculty'
-  | 'lostfound'
-  | 'events'
-  | 'transport'
-  | 'library'
-  | 'placements';
+type ServiceAdminTab = 'notices' | 'calendar' | 'complaints' | 'library';
 
 const SERVICE_TABS: Array<{ id: ServiceAdminTab; label: string; icon: typeof Megaphone }> = [
-  { id: 'notices', label: 'Notice Mgmt', icon: Megaphone },
-  { id: 'calendar', label: 'Academic Calendar', icon: CalendarRange },
-  { id: 'certificates', label: 'Certificates', icon: FileBadge2 },
-  { id: 'complaints', label: 'Complaints', icon: ClipboardList },
-  { id: 'faculty', label: 'Faculty', icon: Users },
-  { id: 'lostfound', label: 'Lost & Found', icon: SearchCheck },
-  { id: 'events', label: 'Event Mgmt', icon: PartyPopper },
-  { id: 'transport', label: 'Transport', icon: Building2 },
-  { id: 'library', label: 'Library', icon: BookMarked },
-  { id: 'placements', label: 'Placements', icon: Briefcase },
+  { id: 'notices', label: 'Notice Management', icon: Megaphone },
+  { id: 'calendar', label: 'Academic Calendar Management', icon: CalendarRange },
+  { id: 'complaints', label: 'Complaint Management', icon: ClipboardList },
+  { id: 'library', label: 'Library Management', icon: BookMarked },
 ];
+
+function toDatetimeLocalValue(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
 
 export function AdminServicesManager({
   onNotify,
+  onDataChanged,
 }: {
   onNotify: (msg: string) => void;
+  onDataChanged?: () => void;
 }) {
   const supabase = getSupabaseClient();
   const { user } = useAuth();
+  const onDataChangedRef = useRef(onDataChanged);
+  onDataChangedRef.current = onDataChanged;
   const [subTab, setSubTab] = useState<ServiceAdminTab>('notices');
   const [missingTable, setMissingTable] = useState(false);
 
-  // Summary counts
-  const [counts, setCounts] = useState({
-    notices: 0,
-    pendingCerts: 0,
-    pendingComplaints: 0,
-    pendingLF: 0,
-    totalBooks: 0,
-    activePlacements: 0,
-  });
-
-  // Service 1: Notices
+  // 1. Notices state
   const [notices, setNotices] = useState<NoticeRecord[]>([]);
+  const [editingNoticeId, setEditingNoticeId] = useState<string | null>(null);
   const [nTitle, setNTitle] = useState('');
   const [nContent, setNContent] = useState('');
   const [nCat, setNCat] = useState<NoticeCategory>('General');
   const [nDept, setNDept] = useState('All');
-  const [nPinned, setNPinned] = useState(false);
+  const [nPublishAt, setNPublishAt] = useState('');
   const [nExpires, setNExpires] = useState('');
+  const [nPinned, setNPinned] = useState(false);
+  const [nPublishNow, setNPublishNow] = useState(true);
   const [nFile, setNFile] = useState<File | null>(null);
 
-  // Service 2: Academic Calendar
+  // 2. Academic Calendar state
   const [calEvents, setCalEvents] = useState<AcademicEventRecord[]>([]);
+  const [editingEventId, setEditingEventId] = useState<string | null>(null);
   const [cTitle, setCTitle] = useState('');
   const [cDesc, setCDesc] = useState('');
-  const [cCat, setCCat] = useState<AcademicEventCategory>('Academic');
+  const [cCat, setCCat] = useState<AcademicEventCategory>('Examination');
   const [cDept, setCDept] = useState('All');
   const [cStart, setCStart] = useState('');
   const [cEnd, setCEnd] = useState('');
+  const [cPublishNow, setCPublishNow] = useState(true);
   const [cFile, setCFile] = useState<File | null>(null);
 
-  // Service 3: Certificates
-  const [certs, setCerts] = useState<CertificateRequestRecord[]>([]);
-  const [certFilter, setCertFilter] = useState('All');
-  const [certRemarks, setCertRemarks] = useState<Record<string, string>>({});
-
-  // Service 4: Complaints
+  // 3. Complaints state
   const [complaints, setComplaints] = useState<ComplaintRecord[]>([]);
-  const [compFilter, setCompFilter] = useState('All');
+  const [compStatusFilter, setCompStatusFilter] = useState('All');
+  const [compCategoryFilter, setCompCategoryFilter] = useState('All');
   const [compResponse, setCompResponse] = useState<Record<string, string>>({});
-  const [compAssign, setCompAssign] = useState<Record<string, string>>({});
-  const [internalNotes, setInternalNotes] = useState<Record<string, Array<{ id: string; note: string; created_at: string }>>>({});
+  const [compRejectReason, setCompRejectReason] = useState<Record<string, string>>({});
+  const [internalNotes, setInternalNotes] = useState<
+    Record<string, Array<{ id: string; note: string; created_at: string }>>
+  >({});
   const [newInternalNote, setNewInternalNote] = useState<Record<string, string>>({});
 
-  // Service 5: Faculty
-  const [faculty, setFaculty] = useState<FacultyRecord[]>([]);
-  const [fName, setFName] = useState('');
-  const [fDesig, setFDesig] = useState('');
-  const [fDept, setFDept] = useState('');
-  const [fQual, setFQual] = useState('');
-  const [fSpec, setFSpec] = useState('');
-  const [fEmail, setFEmail] = useState('');
-  const [fOffice, setFOffice] = useState('');
-  const [fHours, setFHours] = useState('');
-  const [fPhoto, setFPhoto] = useState<File | null>(null);
+  // 4. Library state
+  const [books, setBooks] = useState<LibraryBookRecord[]>([]);
+  const [editingBookId, setEditingBookId] = useState<string | null>(null);
+  const [bTitle, setBTitle] = useState('');
+  const [bAuthor, setBAuthor] = useState('');
+  const [bIsbn, setBIsbn] = useState('');
+  const [bSubj, setBSubj] = useState('');
+  const [bCat, setBCat] = useState('General');
+  const [bTotal, setBTotal] = useState('1');
+  const [bAvail, setBAvail] = useState('1');
+  const [bStatus, setBStatus] = useState<LibraryAvailabilityStatus>('Available');
+  const [bShelf, setBShelf] = useState('');
+  const [libInfo, setLibInfo] = useState<LibraryInfoRecord>({
+    id: 1,
+    timings: '',
+    rules: '',
+    borrowing_guidelines: '',
+    resources: '',
+    announcement: '',
+    guideline_path: null,
+    guideline_name: null,
+  });
+  const [libPdf, setLibPdf] = useState<File | null>(null);
 
-  const loadCore = useCallback(async () => {
+  const loadAll = useCallback(async (notifyParent = false) => {
     if (!supabase || !user) return;
-    const [nR, calR, certR, compR, facR, lfCountR, bookCountR, plCountR] = await Promise.all([
+    const [nR, calR, compR, bookR, infoR] = await Promise.all([
       supabase.from('notices').select('*').order('created_at', { ascending: false }),
       supabase.from('academic_events').select('*').order('start_at', { ascending: true }),
-      supabase.from('certificate_requests').select('*').order('created_at', { ascending: false }),
       supabase.from('complaints').select('*').order('created_at', { ascending: false }),
-      supabase.from('faculty_directory').select('*').order('full_name', { ascending: true }),
-      supabase.from('lost_found_items').select('id', { count: 'exact', head: true }).eq('status', 'Pending Approval'),
-      supabase.from('library_books').select('id', { count: 'exact', head: true }),
-      supabase.from('placement_opportunities').select('id', { count: 'exact', head: true }).eq('status', 'published'),
+      supabase.from('library_books').select('*').order('title', { ascending: true }),
+      supabase.from('library_info').select('*').eq('id', 1).maybeSingle(),
     ]);
     if (isTableMissingError(nR.error)) {
       setMissingTable(true);
       return;
     }
     setMissingTable(false);
-    const nList = (nR.data ?? []) as NoticeRecord[];
-    const certList = (certR.data ?? []) as CertificateRequestRecord[];
     const compList = (compR.data ?? []) as ComplaintRecord[];
-    setNotices(nList);
+    setNotices((nR.data ?? []) as NoticeRecord[]);
     setCalEvents((calR.data ?? []) as AcademicEventRecord[]);
-    setCerts(certList);
     setComplaints(compList);
-    setFaculty((facR.data ?? []) as FacultyRecord[]);
-    setCounts({
-      notices: nList.length,
-      pendingCerts: certList.filter((c) => ['Submitted', 'Under Review', 'Processing'].includes(c.status)).length,
-      pendingComplaints: compList.filter((c) => !['Resolved', 'Closed', 'Rejected'].includes(c.status)).length,
-      pendingLF: lfCountR.count ?? 0,
-      totalBooks: bookCountR.count ?? 0,
-      activePlacements: plCountR.count ?? 0,
-    });
+    setBooks((bookR.data ?? []) as LibraryBookRecord[]);
+    if (infoR.data) {
+      const raw = infoR.data as LibraryInfoRecord;
+      setLibInfo({
+        id: 1,
+        timings: raw.timings ?? '',
+        rules: raw.rules ?? '',
+        borrowing_guidelines: raw.borrowing_guidelines ?? '',
+        resources: raw.resources ?? '',
+        announcement: raw.announcement ?? '',
+        guideline_path: raw.guideline_path ?? null,
+        guideline_name: raw.guideline_name ?? null,
+      });
+    }
 
-    // Load admin-only internal notes for complaints
     if (compList.length > 0) {
       const { data: noteRows } = await supabase
         .from('complaint_admin_notes')
@@ -176,73 +170,141 @@ export function AdminServicesManager({
         .order('created_at', { ascending: false });
       if (noteRows) {
         const grouped: Record<string, Array<{ id: string; note: string; created_at: string }>> = {};
-        for (const row of noteRows as Array<{ id: string; complaint_id: string; note: string; created_at: string }>) {
+        for (const row of noteRows as Array<{
+          id: string;
+          complaint_id: string;
+          note: string;
+          created_at: string;
+        }>) {
           grouped[row.complaint_id] = [...(grouped[row.complaint_id] ?? []), row];
         }
         setInternalNotes(grouped);
       }
     }
+    if (notifyParent) onDataChangedRef.current?.();
   }, [supabase, user]);
 
   useEffect(() => {
-    void loadCore();
-  }, [loadCore]);
+    void loadAll();
+  }, [loadAll]);
 
-  // --- Notice Handlers ---
-  const createNotice = async (e: FormEvent) => {
+  // --- Summary counts ---
+  const summary = useMemo(() => {
+    const now = Date.now();
+    return {
+      publishedNotices: notices.filter((n) => n.status === 'published').length,
+      upcomingEvents: calEvents.filter((e) => e.status === 'published' && Date.parse(e.end_at) >= now).length,
+      pendingComplaints: complaints.filter((c) => ['Submitted', 'Under Review', 'In Progress'].includes(c.status)).length,
+      totalBooks: books.length,
+    };
+  }, [notices, calEvents, complaints, books]);
+
+  // --- 1. Notice Handlers ---
+  const resetNoticeForm = () => {
+    setEditingNoticeId(null);
+    setNTitle('');
+    setNContent('');
+    setNCat('General');
+    setNDept('All');
+    setNPublishAt('');
+    setNExpires('');
+    setNPinned(false);
+    setNPublishNow(true);
+    setNFile(null);
+  };
+
+  const saveNotice = async (e: FormEvent) => {
     e.preventDefault();
     if (!supabase || !user) return;
-    let attachmentPath: string | null = null;
-    let attachmentName: string | null = null;
+    if (nPublishAt && nExpires && Date.parse(nExpires) < Date.parse(nPublishAt)) {
+      return onNotify('Expiry date cannot be earlier than publication date.');
+    }
+
+    let attachmentPath: string | undefined;
+    let attachmentName: string | undefined;
     if (nFile) {
       const up = await uploadServiceAttachment({
         bucket: 'service-public-assets',
         ownerId: user.id,
         folder: 'notices',
         file: nFile,
-        allowedExtensions: ['pdf'],
+        allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp'],
       });
       if ('error' in up) return onNotify(up.error);
       attachmentPath = up.path;
       attachmentName = up.name;
     }
-    const { error } = await supabase.from('notices').insert({
+
+    const payload: Record<string, unknown> = {
       title: nTitle.trim(),
       content: nContent.trim(),
       category: nCat,
       department_target: nDept.trim() || 'All',
       is_pinned: nPinned,
-      status: 'published',
+      status: nPublishNow ? 'published' : 'draft',
+      publish_at: nPublishAt ? new Date(nPublishAt).toISOString() : new Date().toISOString(),
       expires_at: nExpires ? new Date(nExpires).toISOString() : null,
-      attachment_path: attachmentPath,
-      attachment_name: attachmentName,
-      created_by: user.id,
-    });
+    };
+    if (attachmentPath) {
+      payload.attachment_path = attachmentPath;
+      payload.attachment_name = attachmentName;
+    }
+
+    const { error } = editingNoticeId
+      ? await supabase.from('notices').update(payload).eq('id', editingNoticeId)
+      : await supabase.from('notices').insert({ ...payload, created_by: user.id });
+
     if (error) return onNotify(error.message);
-    setNTitle('');
-    setNContent('');
-    setNExpires('');
-    setNFile(null);
-    setNPinned(false);
-    onNotify('Notice published.');
-    await loadCore();
+    onNotify(editingNoticeId ? 'Notice updated.' : nPublishNow ? 'Notice published.' : 'Notice saved as draft.');
+    resetNoticeForm();
+    await loadAll(true);
   };
 
-  // --- Academic Calendar Handlers ---
-  const createCalendarEvent = async (e: FormEvent) => {
+  const startEditNotice = (n: NoticeRecord) => {
+    setEditingNoticeId(n.id);
+    setNTitle(n.title);
+    setNContent(n.content);
+    setNCat(n.category);
+    setNDept(n.department_target);
+    setNPublishAt(toDatetimeLocalValue(n.publish_at));
+    setNExpires(toDatetimeLocalValue(n.expires_at));
+    setNPinned(n.is_pinned);
+    setNPublishNow(n.status === 'published');
+    setNFile(null);
+  };
+
+  // --- 2. Academic Calendar Handlers ---
+  const resetCalendarForm = () => {
+    setEditingEventId(null);
+    setCTitle('');
+    setCDesc('');
+    setCCat('Examination');
+    setCDept('All');
+    setCStart('');
+    setCEnd('');
+    setCPublishNow(true);
+    setCFile(null);
+  };
+
+  const saveCalendarEvent = async (e: FormEvent) => {
     e.preventDefault();
     if (!supabase || !user) return;
     if (Date.parse(cEnd) < Date.parse(cStart)) {
       return onNotify('End date cannot be earlier than start date.');
     }
     const overlap = calEvents.find(
-      (ev) => ev.category === cCat && ev.department === cDept && hasDateOverlap(cStart, cEnd, ev.start_at, ev.end_at),
+      (ev) =>
+        ev.id !== editingEventId &&
+        ev.category === cCat &&
+        ev.department === (cDept.trim() || 'All') &&
+        hasDateOverlap(cStart, cEnd, ev.start_at, ev.end_at),
     );
-    if (overlap && !window.confirm(`Date overlaps with "${overlap.title}". Add anyway?`)) {
+    if (overlap && !window.confirm(`Date overlaps with "${overlap.title}". Save anyway?`)) {
       return;
     }
-    let attachmentPath: string | null = null;
-    let attachmentName: string | null = null;
+
+    let attachmentPath: string | undefined;
+    let attachmentName: string | undefined;
     if (cFile) {
       const up = await uploadServiceAttachment({
         bucket: 'service-public-assets',
@@ -255,70 +317,74 @@ export function AdminServicesManager({
       attachmentPath = up.path;
       attachmentName = up.name;
     }
-    const { error } = await supabase.from('academic_events').insert({
+
+    const payload: Record<string, unknown> = {
       title: cTitle.trim(),
       description: cDesc.trim(),
       category: cCat,
       department: cDept.trim() || 'All',
       start_at: new Date(cStart).toISOString(),
       end_at: new Date(cEnd).toISOString(),
-      attachment_path: attachmentPath,
-      attachment_name: attachmentName,
-      status: 'published',
-      created_by: user.id,
-    });
+      status: cPublishNow ? 'published' : 'draft',
+    };
+    if (attachmentPath) {
+      payload.attachment_path = attachmentPath;
+      payload.attachment_name = attachmentName;
+    }
+
+    const { error } = editingEventId
+      ? await supabase.from('academic_events').update(payload).eq('id', editingEventId)
+      : await supabase.from('academic_events').insert({ ...payload, created_by: user.id });
+
     if (error) return onNotify(error.message);
-    setCTitle('');
-    setCDesc('');
-    setCStart('');
-    setCEnd('');
+    onNotify(editingEventId ? 'Academic event updated.' : cPublishNow ? 'Academic event published.' : 'Academic event saved as draft.');
+    resetCalendarForm();
+    await loadAll(true);
+  };
+
+  const startEditEvent = (ev: AcademicEventRecord) => {
+    setEditingEventId(ev.id);
+    setCTitle(ev.title);
+    setCDesc(ev.description);
+    setCCat(ev.category);
+    setCDept(ev.department);
+    setCStart(toDatetimeLocalValue(ev.start_at));
+    setCEnd(toDatetimeLocalValue(ev.end_at));
+    setCPublishNow(ev.status === 'published');
     setCFile(null);
-    onNotify('Academic calendar event published.');
-    await loadCore();
   };
 
-  // --- Certificate Handlers ---
-  const updateCertificateStatus = async (req: CertificateRequestRecord, nextStatus: CertificateStatus) => {
-    if (!supabase) return;
-    const remark = (certRemarks[req.id] ?? '').trim();
-    const patch: Record<string, unknown> = { status: nextStatus };
-    if (nextStatus === 'Rejected') patch.rejection_reason = remark || 'Rejected by administration.';
-    else if (remark) patch.admin_remarks = remark;
-    const { error } = await supabase.from('certificate_requests').update(patch).eq('id', req.id);
-    if (error) return onNotify(error.message);
-    onNotify(`Certificate request marked "${nextStatus}". Student notified in-app.`);
-    await loadCore();
-  };
-
-  const uploadIssuedCertificate = async (req: CertificateRequestRecord, file: File) => {
-    if (!supabase) return;
-    const up = await uploadServiceAttachment({
-      bucket: 'service-private-docs',
-      ownerId: req.user_id,
-      folder: 'issued-certificates',
-      file,
-      allowedExtensions: ['pdf'],
-    });
-    if ('error' in up) return onNotify(up.error);
-    const { error } = await supabase
-      .from('certificate_requests')
-      .update({ issued_file_path: up.path, issued_file_name: up.name, status: 'Ready for Collection' })
-      .eq('id', req.id);
-    if (error) return onNotify(error.message);
-    onNotify('Issued certificate uploaded privately.');
-    await loadCore();
-  };
-
-  // --- Complaint Handlers ---
+  // --- 3. Complaint Handlers ---
   const updateComplaint = async (c: ComplaintRecord, status: ComplaintStatus) => {
     if (!supabase) return;
+    const responseText = (compResponse[c.id] ?? c.admin_response ?? '').trim();
+    const rejectText = (compRejectReason[c.id] ?? c.rejection_reason ?? '').trim();
+    if (status === 'Rejected' && !rejectText) {
+      const promptReason = window.prompt('Enter rejection explanation for the student:', '');
+      if (!promptReason?.trim()) {
+        return onNotify('Please provide an explanation when rejecting a complaint.');
+      }
+      const { error } = await supabase
+        .from('complaints')
+        .update({
+          status,
+          rejection_reason: promptReason.trim(),
+          ...(responseText ? { admin_response: responseText } : {}),
+        })
+        .eq('id', c.id);
+      if (error) return onNotify(error.message);
+      onNotify('Complaint marked Rejected with explanation.');
+      await loadAll(true);
+      return;
+    }
+
     const patch: Record<string, unknown> = { status };
-    if (compResponse[c.id]?.trim()) patch.admin_response = compResponse[c.id].trim();
-    if (compAssign[c.id]?.trim()) patch.assigned_department = compAssign[c.id].trim();
+    if (responseText) patch.admin_response = responseText;
+    if (status === 'Rejected') patch.rejection_reason = rejectText;
     const { error } = await supabase.from('complaints').update(patch).eq('id', c.id);
     if (error) return onNotify(error.message);
     onNotify(`Complaint updated to "${status}".`);
-    await loadCore();
+    await loadAll(true);
   };
 
   const addInternalNote = async (complaintId: string) => {
@@ -329,65 +395,120 @@ export function AdminServicesManager({
       .insert({ complaint_id: complaintId, author_id: user.id, note });
     if (error) return onNotify(error.message);
     setNewInternalNote((p) => ({ ...p, [complaintId]: '' }));
-    onNotify('Internal staff note saved (hidden from students).');
-    await loadCore();
+    onNotify('Internal staff note saved (hidden from student).');
+    await loadAll();
   };
 
-  // --- Faculty Handlers ---
-  const createFaculty = async (e: FormEvent) => {
+  const filteredComplaints = useMemo(
+    () =>
+      complaints.filter(
+        (c) =>
+          (compStatusFilter === 'All' || c.status === compStatusFilter) &&
+          (compCategoryFilter === 'All' || c.category === compCategoryFilter),
+      ),
+    [complaints, compStatusFilter, compCategoryFilter],
+  );
+
+  // --- 4. Library Handlers ---
+  const resetBookForm = () => {
+    setEditingBookId(null);
+    setBTitle('');
+    setBAuthor('');
+    setBIsbn('');
+    setBSubj('');
+    setBCat('General');
+    setBTotal('1');
+    setBAvail('1');
+    setBStatus('Available');
+    setBShelf('');
+  };
+
+  const saveBook = async (e: FormEvent) => {
     e.preventDefault();
+    if (!supabase) return;
+    const total = Math.max(0, Number.parseInt(bTotal, 10) || 0);
+    const avail = Math.min(total, Math.max(0, Number.parseInt(bAvail, 10) || 0));
+    const derivedStatus = avail <= 0 && bStatus === 'Available' ? 'Unavailable' : bStatus;
+
+    const payload = {
+      title: bTitle.trim(),
+      author: bAuthor.trim(),
+      isbn: bIsbn.trim(),
+      subject: bSubj.trim(),
+      category: bCat.trim() || 'General',
+      total_copies: total,
+      available_copies: avail,
+      availability_status: derivedStatus,
+      shelf_location: bShelf.trim(),
+    };
+
+    const { error } = editingBookId
+      ? await supabase.from('library_books').update(payload).eq('id', editingBookId)
+      : await supabase.from('library_books').insert(payload);
+
+    if (error) return onNotify(error.message);
+    onNotify(editingBookId ? 'Book record updated.' : 'Book added to library catalogue.');
+    resetBookForm();
+    await loadAll(true);
+  };
+
+  const startEditBook = (b: LibraryBookRecord) => {
+    setEditingBookId(b.id);
+    setBTitle(b.title);
+    setBAuthor(b.author);
+    setBIsbn(b.isbn);
+    setBSubj(b.subject);
+    setBCat(b.category);
+    setBTotal(String(b.total_copies));
+    setBAvail(String(b.available_copies));
+    setBStatus(deriveLibraryAvailabilityStatus(b.available_copies, b.availability_status));
+    setBShelf(b.shelf_location);
+  };
+
+  const saveLibraryInfo = async () => {
     if (!supabase || !user) return;
-    let photoPath: string | null = null;
-    if (fPhoto) {
+    let guidelinePath = libInfo.guideline_path;
+    let guidelineName = libInfo.guideline_name;
+    if (libPdf) {
       const up = await uploadServiceAttachment({
         bucket: 'service-public-assets',
         ownerId: user.id,
-        folder: 'faculty',
-        file: fPhoto,
-        allowedExtensions: ['jpg', 'jpeg', 'png', 'webp'],
+        folder: 'library',
+        file: libPdf,
+        allowedExtensions: ['pdf'],
       });
       if ('error' in up) return onNotify(up.error);
-      photoPath = up.path;
+      guidelinePath = up.path;
+      guidelineName = up.name;
     }
-    const { error } = await supabase.from('faculty_directory').insert({
-      full_name: fName.trim(),
-      designation: fDesig.trim(),
-      department: fDept.trim(),
-      qualification: fQual.trim(),
-      specialization: fSpec.trim(),
-      official_email: fEmail.trim(),
-      office_location: fOffice.trim(),
-      consultation_hours: fHours.trim(),
-      photo_path: photoPath,
-      is_active: true,
+
+    const { error } = await supabase.from('library_info').upsert({
+      id: 1,
+      timings: libInfo.timings.trim(),
+      rules: libInfo.rules.trim(),
+      borrowing_guidelines: (libInfo.borrowing_guidelines ?? '').trim(),
+      resources: (libInfo.resources ?? '').trim(),
+      announcement: libInfo.announcement.trim(),
+      guideline_path: guidelinePath,
+      guideline_name: guidelineName,
     });
     if (error) return onNotify(error.message);
-    setFName('');
-    setFDesig('');
-    setFDept('');
-    setFQual('');
-    setFSpec('');
-    setFEmail('');
-    setFOffice('');
-    setFHours('');
-    setFPhoto(null);
-    onNotify('Faculty profile added.');
-    await loadCore();
+    setLibPdf(null);
+    onNotify('Library information saved.');
+    await loadAll();
   };
 
   return (
     <div className="space-y-4">
       {missingTable && <MissingMigrationBanner />}
 
-      {/* Cross-service summary metrics */}
-      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-6">
+      {/* 4 Active College Services KPI Summary */}
+      <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         {[
-          { label: 'Notices', value: counts.notices },
-          { label: 'Pending Certs', value: counts.pendingCerts },
-          { label: 'Open Complaints', value: counts.pendingComplaints },
-          { label: 'L&F Pending', value: counts.pendingLF },
-          { label: 'Library Books', value: counts.totalBooks },
-          { label: 'Live Drives', value: counts.activePlacements },
+          { label: 'Published Notices', value: summary.publishedNotices },
+          { label: 'Upcoming Events', value: summary.upcomingEvents },
+          { label: 'Pending Complaints', value: summary.pendingComplaints },
+          { label: 'Library Books', value: summary.totalBooks },
         ].map((kpi) => (
           <div key={kpi.label} className="rounded-xl border border-border bg-surface p-3">
             <p className="text-[11px] text-ink-subtle">{kpi.label}</p>
@@ -396,14 +517,14 @@ export function AdminServicesManager({
         ))}
       </div>
 
-      {/* 10 Service Admin Sub-Tabs */}
+      {/* 4 Management Tabs */}
       <div className="flex gap-1 overflow-x-auto rounded-xl border border-border bg-surface-elevated p-1">
         {SERVICE_TABS.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
             type="button"
             onClick={() => setSubTab(id)}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
               subTab === id
                 ? 'bg-accent text-white shadow-xs'
                 : 'text-ink-muted hover:text-ink'
@@ -418,23 +539,44 @@ export function AdminServicesManager({
       {/* 1. NOTICE MANAGEMENT */}
       {subTab === 'notices' && (
         <div className="grid gap-4 lg:grid-cols-5">
-          <form onSubmit={(e) => void createNotice(e)} className="space-y-2.5 rounded-2xl border border-border bg-surface p-4 lg:col-span-2">
-            <h3 className="text-sm font-semibold text-ink">Publish Notice</h3>
+          <form onSubmit={(e) => void saveNotice(e)} className="space-y-2.5 rounded-2xl border border-border bg-surface p-4 lg:col-span-2">
+            <h3 className="text-sm font-semibold text-ink">
+              {editingNoticeId ? 'Edit Notice' : 'Create Notice'}
+            </h3>
             <input required value={nTitle} onChange={(e) => setNTitle(e.target.value)} placeholder="Notice title" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
-            <textarea required rows={3} value={nContent} onChange={(e) => setNContent(e.target.value)} placeholder="Notice details..." className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
+            <textarea required rows={3} value={nContent} onChange={(e) => setNContent(e.target.value)} placeholder="Notice description..." className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
             <div className="grid grid-cols-2 gap-2">
-              <select value={nCat} onChange={(e) => setNCat(e.target.value as NoticeCategory)} className="rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink">
+              <select value={nCat} onChange={(e) => setNCat(e.target.value as NoticeCategory)} aria-label="Notice category" className="rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink">
                 {NOTICE_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
               <input value={nDept} onChange={(e) => setNDept(e.target.value)} placeholder="Department (All)" className="rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink" />
             </div>
+            <label className="block text-[10px] text-ink-subtle">Publication Date (optional, defaults to now)</label>
+            <input type="datetime-local" value={nPublishAt} onChange={(e) => setNPublishAt(e.target.value)} className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
+            <label className="block text-[10px] text-ink-subtle">Expiry Date (optional)</label>
             <input type="datetime-local" value={nExpires} onChange={(e) => setNExpires(e.target.value)} className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
-            <label className="flex items-center gap-2 text-xs text-ink-muted">
-              <input type="checkbox" checked={nPinned} onChange={(e) => setNPinned(e.target.checked)} />
-              Pin important notice
-            </label>
-            <input type="file" accept=".pdf" onChange={(e) => setNFile(e.target.files?.[0] ?? null)} className="w-full text-[11px] text-ink-muted" />
-            <button type="submit" className="w-full rounded-xl bg-accent py-2 text-xs font-semibold text-white">Publish Notice</button>
+            <div className="flex flex-wrap gap-4 text-xs text-ink-muted">
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={nPinned} onChange={(e) => setNPinned(e.target.checked)} />
+                Pin notice
+              </label>
+              <label className="flex items-center gap-1.5">
+                <input type="checkbox" checked={nPublishNow} onChange={(e) => setNPublishNow(e.target.checked)} />
+                Publish immediately
+              </label>
+            </div>
+            <label className="block text-[10px] text-ink-subtle">Attach PDF or Image (optional)</label>
+            <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => setNFile(e.target.files?.[0] ?? null)} className="w-full text-[11px] text-ink-muted" />
+            <div className="flex gap-2">
+              <button type="submit" className="flex-1 rounded-xl bg-accent py-2 text-xs font-semibold text-white hover:bg-accent-hover">
+                {editingNoticeId ? 'Save Changes' : nPublishNow ? 'Publish Notice' : 'Save Draft'}
+              </button>
+              {editingNoticeId && (
+                <button type="button" onClick={resetNoticeForm} className="rounded-xl border border-border px-3 py-2 text-xs text-ink-muted">
+                  Cancel
+                </button>
+              )}
+            </div>
           </form>
 
           <div className="space-y-2 lg:col-span-3">
@@ -443,14 +585,31 @@ export function AdminServicesManager({
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <p className="font-semibold text-ink">{n.is_pinned ? '📌 ' : ''}{n.title}</p>
-                    <p className="text-ink-subtle">{n.category} · {n.department_target}</p>
+                    <p className="text-ink-subtle">
+                      {n.category} · Published {new Date(n.publish_at).toLocaleDateString()}
+                      {n.expires_at ? ` · Expires ${new Date(n.expires_at).toLocaleDateString()}` : ''}
+                    </p>
                   </div>
                   <StatusPill status={n.status} />
                 </div>
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  <button type="button" onClick={async () => { await supabase?.from('notices').update({ is_pinned: !n.is_pinned }).eq('id', n.id); void loadCore(); }} className="rounded-lg border border-border px-2 py-1 text-[11px]">{n.is_pinned ? 'Unpin' : 'Pin'}</button>
-                  <button type="button" onClick={async () => { await supabase?.from('notices').update({ status: n.status === 'published' ? 'unpublished' : 'published' }).eq('id', n.id); void loadCore(); }} className="rounded-lg border border-border px-2 py-1 text-[11px]">{n.status === 'published' ? 'Unpublish' : 'Publish'}</button>
-                  <button type="button" onClick={async () => { if (!window.confirm(`Delete "${n.title}"?`)) return; await supabase?.from('notices').delete().eq('id', n.id); void loadCore(); }} className="rounded-lg p-1 text-rose-600"><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /></button>
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  <button type="button" onClick={() => startEditNotice(n)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] hover:text-ink">
+                    <Pencil className="h-3 w-3" aria-hidden="true" />Edit
+                  </button>
+                  <button type="button" onClick={async () => { const { error } = await supabase!.from('notices').update({ is_pinned: !n.is_pinned }).eq('id', n.id); if (error) return onNotify(error.message); void loadAll(); }} className="rounded-lg border border-border px-2 py-1 text-[11px]">
+                    {n.is_pinned ? 'Unpin' : 'Pin'}
+                  </button>
+                  <button type="button" onClick={async () => { const next = n.status === 'published' ? 'unpublished' : 'published'; const { error } = await supabase!.from('notices').update({ status: next }).eq('id', n.id); if (error) return onNotify(error.message); onNotify(`Notice ${next}.`); void loadAll(true); }} className="rounded-lg border border-border px-2 py-1 text-[11px]">
+                    {n.status === 'published' ? 'Unpublish' : 'Publish'}
+                  </button>
+                  {n.attachment_path && (
+                    <button type="button" onClick={async () => { const url = await openSignedServiceFile('service-public-assets', n.attachment_path!); if (url) window.open(url, '_blank', 'noopener,noreferrer'); }} className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] text-accent">
+                      <Download className="h-3 w-3" aria-hidden="true" />Attachment
+                    </button>
+                  )}
+                  <button type="button" onClick={async () => { if (!window.confirm(`Delete "${n.title}"?`)) return; const { error } = await supabase!.from('notices').delete().eq('id', n.id); if (error) return onNotify(error.message); onNotify('Notice deleted.'); void loadAll(true); }} className="rounded-lg p-1 text-rose-600 hover:bg-rose-500/10" aria-label={`Delete ${n.title}`}>
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
                 </div>
               </div>
             ))}
@@ -461,160 +620,276 @@ export function AdminServicesManager({
       {/* 2. ACADEMIC CALENDAR MANAGEMENT */}
       {subTab === 'calendar' && (
         <div className="grid gap-4 lg:grid-cols-5">
-          <form onSubmit={(e) => void createCalendarEvent(e)} className="space-y-2.5 rounded-2xl border border-border bg-surface p-4 lg:col-span-2">
-            <h3 className="flex items-center gap-1.5 text-sm font-semibold text-ink"><CalendarDays className="h-4 w-4 text-accent" aria-hidden="true" />Add Academic Event</h3>
-            <input required value={cTitle} onChange={(e) => setCTitle(e.target.value)} placeholder="Title" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
+          <form onSubmit={(e) => void saveCalendarEvent(e)} className="space-y-2.5 rounded-2xl border border-border bg-surface p-4 lg:col-span-2">
+            <h3 className="text-sm font-semibold text-ink">
+              {editingEventId ? 'Edit Academic Event' : 'Add Academic Event'}
+            </h3>
+            <input required value={cTitle} onChange={(e) => setCTitle(e.target.value)} placeholder="Event title" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
             <textarea rows={2} value={cDesc} onChange={(e) => setCDesc(e.target.value)} placeholder="Description" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
             <div className="grid grid-cols-2 gap-2">
-              <select value={cCat} onChange={(e) => setCCat(e.target.value as AcademicEventCategory)} className="rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink">
+              <select value={cCat} onChange={(e) => setCCat(e.target.value as AcademicEventCategory)} aria-label="Academic event category" className="rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink">
                 {ACADEMIC_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
-              <input value={cDept} onChange={(e) => setCDept(e.target.value)} placeholder="Department" className="rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink" />
+              <input value={cDept} onChange={(e) => setCDept(e.target.value)} placeholder="Department (All)" className="rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink" />
             </div>
-            <label className="block text-[10px] text-ink-subtle">Start</label>
+            <label className="block text-[10px] text-ink-subtle">Start Date &amp; Time</label>
             <input required type="datetime-local" value={cStart} onChange={(e) => setCStart(e.target.value)} className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
-            <label className="block text-[10px] text-ink-subtle">End</label>
+            <label className="block text-[10px] text-ink-subtle">End Date &amp; Time</label>
             <input required type="datetime-local" value={cEnd} onChange={(e) => setCEnd(e.target.value)} className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
+            <label className="flex items-center gap-1.5 text-xs text-ink-muted">
+              <input type="checkbox" checked={cPublishNow} onChange={(e) => setCPublishNow(e.target.checked)} />
+              Publish event to students
+            </label>
+            <label className="block text-[10px] text-ink-subtle">Official Academic Calendar PDF (optional)</label>
             <input type="file" accept=".pdf" onChange={(e) => setCFile(e.target.files?.[0] ?? null)} className="w-full text-[11px] text-ink-muted" />
-            <button type="submit" className="w-full rounded-xl bg-accent py-2 text-xs font-semibold text-white">Save &amp; Publish</button>
+            <div className="flex gap-2">
+              <button type="submit" className="flex-1 rounded-xl bg-accent py-2 text-xs font-semibold text-white hover:bg-accent-hover">
+                {editingEventId ? 'Save Changes' : cPublishNow ? 'Save & Publish' : 'Save Draft'}
+              </button>
+              {editingEventId && (
+                <button type="button" onClick={resetCalendarForm} className="rounded-xl border border-border px-3 py-2 text-xs text-ink-muted">
+                  Cancel
+                </button>
+              )}
+            </div>
           </form>
 
           <div className="space-y-2 lg:col-span-3">
             {calEvents.length === 0 ? <ServiceEmpty message="No academic events yet" /> : calEvents.map((ev) => (
-              <div key={ev.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface p-3.5 text-xs">
-                <div>
-                  <p className="font-semibold text-ink">{ev.title}</p>
-                  <p className="text-ink-subtle">{ev.category} · {new Date(ev.start_at).toLocaleDateString()} – {new Date(ev.end_at).toLocaleDateString()}</p>
+              <div key={ev.id} className="rounded-2xl border border-border bg-surface p-3.5 text-xs">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-ink">{ev.title}</p>
+                    <p className="text-ink-subtle">
+                      {ev.category} · {new Date(ev.start_at).toLocaleDateString()} – {new Date(ev.end_at).toLocaleDateString()}
+                    </p>
+                  </div>
+                  <StatusPill status={ev.status} />
                 </div>
-                <button type="button" onClick={async () => { if (!window.confirm(`Delete "${ev.title}"?`)) return; await supabase?.from('academic_events').delete().eq('id', ev.id); void loadCore(); }} className="rounded-lg p-1 text-rose-600"><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /></button>
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                  <button type="button" onClick={() => startEditEvent(ev)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px]">
+                    <Pencil className="h-3 w-3" aria-hidden="true" />Edit
+                  </button>
+                  <button type="button" onClick={async () => { const next = ev.status === 'published' ? 'unpublished' : 'published'; const { error } = await supabase!.from('academic_events').update({ status: next }).eq('id', ev.id); if (error) return onNotify(error.message); onNotify(`Event ${next}.`); void loadAll(true); }} className="rounded-lg border border-border px-2 py-1 text-[11px]">
+                    {ev.status === 'published' ? 'Unpublish' : 'Publish'}
+                  </button>
+                  {ev.attachment_path && (
+                    <button type="button" onClick={async () => { const url = await openSignedServiceFile('service-public-assets', ev.attachment_path!); if (url) window.open(url, '_blank', 'noopener,noreferrer'); }} className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] text-accent">
+                      <Download className="h-3 w-3" aria-hidden="true" />PDF
+                    </button>
+                  )}
+                  <button type="button" onClick={async () => { if (!window.confirm(`Delete "${ev.title}"?`)) return; const { error } = await supabase!.from('academic_events').delete().eq('id', ev.id); if (error) return onNotify(error.message); onNotify('Academic event deleted.'); void loadAll(true); }} className="rounded-lg p-1 text-rose-600 hover:bg-rose-500/10" aria-label={`Delete ${ev.title}`}>
+                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         </div>
       )}
 
-      {/* 3. CERTIFICATE REQUEST MANAGEMENT */}
-      {subTab === 'certificates' && (
-        <div className="space-y-3">
-          <select value={certFilter} onChange={(e) => setCertFilter(e.target.value)} className="rounded-xl border border-border bg-surface px-3 py-1.5 text-xs text-ink">
-            <option value="All">All statuses</option>
-            {CERTIFICATE_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
-          </select>
-          {certs.filter((c) => certFilter === 'All' || c.status === certFilter).length === 0 ? (
-            <ServiceEmpty message="No certificate requests found" />
-          ) : certs.filter((c) => certFilter === 'All' || c.status === certFilter).map((req) => (
-            <div key={req.id} className="space-y-2 rounded-2xl border border-border bg-surface p-4 text-xs">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <p className="font-semibold text-ink">{req.certificate_type} — {req.student_name} ({req.student_id_number})</p>
-                  <p className="text-ink-subtle">{req.department} · {req.course_semester} · Purpose: {req.purpose}</p>
-                </div>
-                <StatusPill status={req.status} />
-              </div>
-              {req.supporting_doc_path && (
-                <button type="button" onClick={async () => { const url = await openSignedServiceFile('service-private-docs', req.supporting_doc_path!); if (url) window.open(url, '_blank', 'noopener,noreferrer'); }} className="inline-flex items-center gap-1 text-accent hover:underline"><Download className="h-3 w-3" aria-hidden="true" />Supporting doc</button>
-              )}
-              <input value={certRemarks[req.id] ?? ''} onChange={(e) => setCertRemarks((p) => ({ ...p, [req.id]: e.target.value }))} placeholder="Remarks or rejection reason..." className="w-full rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs text-ink" />
-              <div className="flex flex-wrap items-center gap-1.5">
-                {(['Under Review', 'Processing', 'Approved', 'Ready for Collection', 'Completed', 'Rejected'] as const).map((st) => (
-                  <button key={st} type="button" onClick={() => void updateCertificateStatus(req, st)} className="rounded-lg border border-border px-2 py-1 text-[11px] hover:border-accent/40 hover:text-accent">{st}</button>
-                ))}
-                <label className="cursor-pointer rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white">
-                  Upload Issued PDF
-                  <input type="file" accept=".pdf" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void uploadIssuedCertificate(req, f); }} />
-                </label>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-
-      {/* 4. COMPLAINT MANAGEMENT */}
+      {/* 3. COMPLAINT MANAGEMENT */}
       {subTab === 'complaints' && (
         <div className="space-y-3">
-          <select value={compFilter} onChange={(e) => setCompFilter(e.target.value)} className="rounded-xl border border-border bg-surface px-3 py-1.5 text-xs text-ink">
-            <option value="All">All statuses</option>
-            {COMPLAINT_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
-          </select>
-          {complaints.filter((c) => compFilter === 'All' || c.status === compFilter).length === 0 ? (
-            <ServiceEmpty message="No complaints found" />
-          ) : complaints.filter((c) => compFilter === 'All' || c.status === compFilter).map((c) => (
-            <div key={c.id} className="space-y-2 rounded-2xl border border-border bg-surface p-4 text-xs">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <p className="font-semibold text-ink">{c.title}</p>
-                  <p className="text-ink-subtle">{c.category} · {c.priority} Priority {c.assigned_department ? `· Assigned: ${c.assigned_department}` : ''}</p>
+          <div className="flex flex-wrap gap-2">
+            <select value={compCategoryFilter} onChange={(e) => setCompCategoryFilter(e.target.value)} aria-label="Filter complaints by category" className="rounded-xl border border-border bg-surface px-3 py-1.5 text-xs text-ink">
+              <option value="All">All categories</option>
+              {COMPLAINT_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+            <select value={compStatusFilter} onChange={(e) => setCompStatusFilter(e.target.value)} aria-label="Filter complaints by status" className="rounded-xl border border-border bg-surface px-3 py-1.5 text-xs text-ink">
+              <option value="All">All statuses</option>
+              {COMPLAINT_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+            </select>
+          </div>
+
+          {filteredComplaints.length === 0 ? (
+            <ServiceEmpty message="No complaints match these filters" />
+          ) : (
+            filteredComplaints.map((c) => (
+              <div key={c.id} className="space-y-2.5 rounded-2xl border border-border bg-surface p-4 text-xs">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <p className="font-semibold text-ink">{c.title}</p>
+                    <p className="text-ink-subtle">
+                      {c.category} · Submitted {new Date(c.created_at).toLocaleString()}
+                    </p>
+                  </div>
+                  <StatusPill status={c.status} />
                 </div>
-                <StatusPill status={c.status} />
-              </div>
-              <p className="text-ink-muted">{c.description}</p>
-              <div className="grid gap-2 sm:grid-cols-2">
-                <input value={compAssign[c.id] ?? c.assigned_department ?? ''} onChange={(e) => setCompAssign((p) => ({ ...p, [c.id]: e.target.value }))} placeholder="Assign department..." className="rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs text-ink" />
-                <input value={compResponse[c.id] ?? c.admin_response ?? ''} onChange={(e) => setCompResponse((p) => ({ ...p, [c.id]: e.target.value }))} placeholder="Public response to student..." className="rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs text-ink" />
-              </div>
-              <div className="flex flex-wrap gap-1.5">
-                {COMPLAINT_STATUSES.map((st) => (
-                  <button key={st} type="button" onClick={() => void updateComplaint(c, st)} className="rounded-lg border border-border px-2 py-1 text-[11px] hover:border-accent/40 hover:text-accent">{st}</button>
-                ))}
-              </div>
-              {/* Separate admin-only internal staff notes */}
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-2.5 space-y-1.5">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-200">Internal Admin Notes (hidden from student)</p>
-                {(internalNotes[c.id] ?? []).map((n) => (
-                  <p key={n.id} className="text-[11px] text-ink-muted">• {n.note}</p>
-                ))}
-                <div className="flex gap-1.5">
-                  <input value={newInternalNote[c.id] ?? ''} onChange={(e) => setNewInternalNote((p) => ({ ...p, [c.id]: e.target.value }))} placeholder="Add internal note..." className="flex-1 rounded-lg border border-border bg-surface px-2 py-1 text-[11px] text-ink" />
-                  <button type="button" onClick={() => void addInternalNote(c.id)} className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white">Save</button>
+
+                <p className="whitespace-pre-wrap text-ink-muted">{c.description}</p>
+
+                {c.student_followup && (
+                  <div className="rounded-xl border border-border bg-surface-elevated p-2.5">
+                    <p className="text-[10px] font-semibold uppercase text-ink-subtle">Student Follow-up</p>
+                    <p className="mt-1 whitespace-pre-wrap text-ink-muted">{c.student_followup}</p>
+                  </div>
+                )}
+
+                {c.attachment_path && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const url = await openSignedServiceFile('service-private-docs', c.attachment_path!);
+                      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-border px-2.5 py-1 text-[11px] font-medium text-accent hover:bg-surface-elevated"
+                  >
+                    <Download className="h-3 w-3" aria-hidden="true" />
+                    View supporting attachment ({c.attachment_name ?? 'file'})
+                  </button>
+                )}
+
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <input
+                    value={compResponse[c.id] ?? c.admin_response ?? ''}
+                    onChange={(e) => setCompResponse((p) => ({ ...p, [c.id]: e.target.value }))}
+                    placeholder="Admin response visible to student..."
+                    className="rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs text-ink"
+                  />
+                  <input
+                    value={compRejectReason[c.id] ?? c.rejection_reason ?? ''}
+                    onChange={(e) => setCompRejectReason((p) => ({ ...p, [c.id]: e.target.value }))}
+                    placeholder="Rejection explanation (required if rejecting)..."
+                    className="rounded-lg border border-border bg-surface-elevated px-2.5 py-1.5 text-xs text-ink"
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {COMPLAINT_STATUSES.map((st) => (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => void updateComplaint(c, st)}
+                      className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition ${
+                        c.status === st
+                          ? 'border-accent bg-accent-soft text-accent'
+                          : 'border-border hover:border-accent/40 hover:text-accent'
+                      }`}
+                    >
+                      {st}
+                    </button>
+                  ))}
+                </div>
+
+                {/* Isolated admin-only internal notes */}
+                <div className="space-y-1.5 rounded-xl border border-amber-500/30 bg-amber-500/5 p-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-amber-800 dark:text-amber-200">
+                    Internal Admin Notes (hidden from student)
+                  </p>
+                  {(internalNotes[c.id] ?? []).map((n) => (
+                    <p key={n.id} className="text-[11px] text-ink-muted">• {n.note}</p>
+                  ))}
+                  <div className="flex gap-1.5">
+                    <input
+                      value={newInternalNote[c.id] ?? ''}
+                      onChange={(e) => setNewInternalNote((p) => ({ ...p, [c.id]: e.target.value }))}
+                      placeholder="Add internal note..."
+                      className="flex-1 rounded-lg border border-border bg-surface px-2 py-1 text-[11px] text-ink"
+                    />
+                    <button type="button" onClick={() => void addInternalNote(c.id)} className="rounded-lg bg-amber-600 px-2.5 py-1 text-[11px] font-semibold text-white">
+                      Save
+                    </button>
+                  </div>
                 </div>
               </div>
-            </div>
-          ))}
+            ))
+          )}
         </div>
       )}
 
-      {/* 5. FACULTY MANAGEMENT */}
-      {subTab === 'faculty' && (
-        <div className="grid gap-4 lg:grid-cols-5">
-          <form onSubmit={(e) => void createFaculty(e)} className="space-y-2 rounded-2xl border border-border bg-surface p-4 lg:col-span-2">
-            <h3 className="text-sm font-semibold text-ink">Add Faculty Profile</h3>
-            <input required value={fName} onChange={(e) => setFName(e.target.value)} placeholder="Full name" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
-            <input required value={fDesig} onChange={(e) => setFDesig(e.target.value)} placeholder="Designation" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
-            <input required value={fDept} onChange={(e) => setFDept(e.target.value)} placeholder="Department" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
-            <input value={fQual} onChange={(e) => setFQual(e.target.value)} placeholder="Qualification" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
-            <input value={fSpec} onChange={(e) => setFSpec(e.target.value)} placeholder="Specialization" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
-            <input value={fEmail} onChange={(e) => setFEmail(e.target.value)} placeholder="Official institutional email" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
-            <input value={fOffice} onChange={(e) => setFOffice(e.target.value)} placeholder="Office location" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
-            <input value={fHours} onChange={(e) => setFHours(e.target.value)} placeholder="Consultation hours" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
-            <input type="file" accept=".jpg,.jpeg,.png,.webp" onChange={(e) => setFPhoto(e.target.files?.[0] ?? null)} className="w-full text-[11px] text-ink-muted" />
-            <button type="submit" className="w-full rounded-xl bg-accent py-2 text-xs font-semibold text-white">Add Faculty</button>
-          </form>
-          <div className="space-y-2 lg:col-span-3">
-            {faculty.length === 0 ? <ServiceEmpty message="No faculty records yet" /> : faculty.map((f) => (
-              <div key={f.id} className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-border bg-surface p-3.5 text-xs">
+      {/* 4. LIBRARY MANAGEMENT */}
+      {subTab === 'library' && (
+        <div className="space-y-4">
+          <div className="grid gap-4 lg:grid-cols-2">
+            <form onSubmit={(e) => void saveBook(e)} className="space-y-2.5 rounded-2xl border border-border bg-surface p-4">
+              <h3 className="text-sm font-semibold text-ink">
+                {editingBookId ? 'Edit Book Record' : 'Add Library Book'}
+              </h3>
+              <input required value={bTitle} onChange={(e) => setBTitle(e.target.value)} placeholder="Book title" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
+              <input required value={bAuthor} onChange={(e) => setBAuthor(e.target.value)} placeholder="Author" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
+              <div className="grid grid-cols-2 gap-2">
+                <input value={bIsbn} onChange={(e) => setBIsbn(e.target.value)} placeholder="ISBN" className="rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink" />
+                <input value={bSubj} onChange={(e) => setBSubj(e.target.value)} placeholder="Subject" className="rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink" />
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <input value={bCat} onChange={(e) => setBCat(e.target.value)} placeholder="Category (e.g., BCA)" className="rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink" />
+                <input value={bShelf} onChange={(e) => setBShelf(e.target.value)} placeholder="Shelf location (optional)" className="rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink" />
+              </div>
+              <div className="grid grid-cols-3 gap-2">
                 <div>
-                  <p className="font-semibold text-ink">{f.full_name}</p>
-                  <p className="text-ink-subtle">{f.designation} · {f.department}</p>
+                  <label className="block text-[10px] text-ink-subtle">Total</label>
+                  <input type="number" min={0} value={bTotal} onChange={(e) => setBTotal(e.target.value)} className="w-full rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink" />
                 </div>
-                <div className="flex items-center gap-1.5">
-                  <button type="button" onClick={async () => { await supabase?.from('faculty_directory').update({ is_active: !f.is_active }).eq('id', f.id); void loadCore(); }} className="rounded-lg border border-border px-2 py-1 text-[11px]">{f.is_active ? 'Deactivate' : 'Activate'}</button>
-                  <button type="button" onClick={async () => { if (!window.confirm(`Delete "${f.full_name}"?`)) return; await supabase?.from('faculty_directory').delete().eq('id', f.id); void loadCore(); }} className="rounded-lg p-1 text-rose-600"><Trash2 className="h-3.5 w-3.5" aria-hidden="true" /></button>
+                <div>
+                  <label className="block text-[10px] text-ink-subtle">Available</label>
+                  <input type="number" min={0} value={bAvail} onChange={(e) => setBAvail(e.target.value)} className="w-full rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink" />
+                </div>
+                <div>
+                  <label className="block text-[10px] text-ink-subtle">Status</label>
+                  <select value={bStatus} onChange={(e) => setBStatus(e.target.value as LibraryAvailabilityStatus)} className="w-full rounded-xl border border-border bg-surface-elevated px-2 py-2 text-xs text-ink">
+                    {LIBRARY_AVAILABILITY_STATUSES.map((s) => <option key={s} value={s}>{s}</option>)}
+                  </select>
                 </div>
               </div>
-            ))}
+              <div className="flex gap-2">
+                <button type="submit" className="flex-1 rounded-xl bg-accent py-2 text-xs font-semibold text-white hover:bg-accent-hover">
+                  {editingBookId ? 'Save Book Changes' : 'Add Book'}
+                </button>
+                {editingBookId && (
+                  <button type="button" onClick={resetBookForm} className="rounded-xl border border-border px-3 py-2 text-xs text-ink-muted">
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </form>
+
+            <div className="space-y-2.5 rounded-2xl border border-border bg-surface p-4">
+              <h3 className="text-sm font-semibold text-ink">Library Information &amp; Guidelines</h3>
+              <textarea rows={2} value={libInfo.timings} onChange={(e) => setLibInfo((p) => ({ ...p, timings: e.target.value }))} placeholder="Opening hours..." className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
+              <textarea rows={2} value={libInfo.rules} onChange={(e) => setLibInfo((p) => ({ ...p, rules: e.target.value }))} placeholder="Library rules..." className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
+              <textarea rows={2} value={libInfo.borrowing_guidelines ?? ''} onChange={(e) => setLibInfo((p) => ({ ...p, borrowing_guidelines: e.target.value }))} placeholder="Borrowing guidelines..." className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
+              <textarea rows={2} value={libInfo.resources ?? ''} onChange={(e) => setLibInfo((p) => ({ ...p, resources: e.target.value }))} placeholder="Available library resources..." className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
+              <input value={libInfo.announcement} onChange={(e) => setLibInfo((p) => ({ ...p, announcement: e.target.value }))} placeholder="Library announcement (optional)" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
+              <label className="block text-[10px] text-ink-subtle">Upload Library Guidelines PDF (optional)</label>
+              <input type="file" accept=".pdf" onChange={(e) => setLibPdf(e.target.files?.[0] ?? null)} className="w-full text-[11px] text-ink-muted" />
+              {libInfo.guideline_path && (
+                <p className="text-[11px] text-ink-subtle">Current PDF: {libInfo.guideline_name ?? 'guidelines.pdf'}</p>
+              )}
+              <button type="button" onClick={() => void saveLibraryInfo()} className="w-full rounded-xl bg-accent py-2 text-xs font-semibold text-white hover:bg-accent-hover">
+                Save Library Information
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-2">
+            <h4 className="text-xs font-semibold text-ink">Library Catalogue ({books.length})</h4>
+            {books.length === 0 ? (
+              <ServiceEmpty message="No books in catalogue yet" />
+            ) : (
+              books.map((b) => (
+                <div key={b.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface p-3 text-xs">
+                  <div>
+                    <p className="font-semibold text-ink">{b.title}</p>
+                    <p className="text-ink-subtle">
+                      {b.author} · {b.subject || b.category}
+                      {b.isbn ? ` · ISBN: ${b.isbn}` : ''} · {b.available_copies}/{b.total_copies} available
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <StatusPill status={deriveLibraryAvailabilityStatus(b.available_copies, b.availability_status)} />
+                    <button type="button" onClick={() => startEditBook(b)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px]">
+                      <Pencil className="h-3 w-3" aria-hidden="true" />Edit
+                    </button>
+                    <button type="button" onClick={async () => { if (!window.confirm(`Remove "${b.title}" from the catalogue?`)) return; const { error } = await supabase!.from('library_books').delete().eq('id', b.id); if (error) return onNotify(error.message); onNotify('Book removed.'); void loadAll(true); }} className="rounded-lg p-1 text-rose-600 hover:bg-rose-500/10" aria-label={`Remove ${b.title}`}>
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
-      )}
-
-      {/* 6-10: Operations Sub-Module */}
-      {(['lostfound', 'events', 'transport', 'library', 'placements'] as const).includes(subTab as 'lostfound') && (
-        <AdminServicesOperations
-          section={subTab as 'lostfound' | 'events' | 'transport' | 'library' | 'placements'}
-          onNotify={(msg) => {
-            onNotify(msg);
-            void loadCore();
-          }}
-        />
       )}
     </div>
   );

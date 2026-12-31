@@ -3,15 +3,12 @@ import { NavLink, useLocation, useNavigate } from 'react-router-dom';
 import {
   BookMarked,
   BookOpenText,
-  Briefcase,
   Building2,
-  Bus,
   CalendarDays,
   CalendarRange,
   ChevronDown,
   ChevronLeft,
   ClipboardList,
-  FileBadge2,
   FileSearch,
   FolderOpen,
   GraduationCap,
@@ -21,13 +18,10 @@ import {
   MessageSquarePlus,
   MessageSquareText,
   Moon,
-  PartyPopper,
-  SearchCheck,
   Settings,
   ShieldCheck,
   Sun,
   Trash2,
-  Users,
   X,
 } from 'lucide-react';
 import type { ConversationSummary, ThemeMode } from '../../types/chat';
@@ -60,14 +54,8 @@ const navItems = [
 const collegeServiceItems = [
   { to: '/college-services/notices', label: 'Notice Board', icon: Megaphone },
   { to: '/college-services/academic-calendar', label: 'Academic Calendar', icon: CalendarRange },
-  { to: '/college-services/certificate-requests', label: 'Certificate Requests', icon: FileBadge2 },
   { to: '/college-services/complaints', label: 'Complaint Management', icon: ClipboardList },
-  { to: '/college-services/faculty', label: 'Faculty Directory', icon: Users },
-  { to: '/college-services/lost-found', label: 'Lost & Found', icon: SearchCheck },
-  { to: '/college-services/events', label: 'College Events', icon: PartyPopper },
-  { to: '/college-services/transport', label: 'Transport Information', icon: Bus },
   { to: '/college-services/library', label: 'Library Services', icon: BookMarked },
-  { to: '/college-services/placements', label: 'Placement & Internship', icon: Briefcase },
 ] as const;
 
 export function Sidebar({

@@ -1,12 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import {
-  Check,
-  Download,
-  Megaphone,
-  Pin,
-  Search,
-  X,
-} from 'lucide-react';
+import { Check, Download, FileText, Megaphone, Pin, Search, X } from 'lucide-react';
 import { useAuth } from '../../hooks/authContext';
 import { getSupabaseClient } from '../../lib/supabaseClient';
 import { NOTICE_CATEGORIES, isNoticeCurrentlyVisible } from '../../lib/serviceHelpers';
@@ -21,6 +14,11 @@ import {
   type ServiceViewNavProps,
 } from './ServiceShared';
 
+function isImageAttachment(nameOrPath: string | null): boolean {
+  if (!nameOrPath) return false;
+  return /\.(jpg|jpeg|png|webp)$/i.test(nameOrPath);
+}
+
 export function NoticeBoardView(props: ServiceViewNavProps) {
   const supabase = getSupabaseClient();
   const { user } = useAuth();
@@ -29,6 +27,7 @@ export function NoticeBoardView(props: ServiceViewNavProps) {
   const [category, setCategory] = useState<string>('All');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<NoticeRecord | null>(null);
+  const [selectedAttachmentUrl, setSelectedAttachmentUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [missingTable, setMissingTable] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'success' | 'error'; text: string } | null>(null);
@@ -45,18 +44,14 @@ export function NoticeBoardView(props: ServiceViewNavProps) {
           .eq('status', 'published')
           .order('is_pinned', { ascending: false })
           .order('publish_at', { ascending: false }),
-        supabase
-          .from('notice_reads')
-          .select('notice_id')
-          .eq('user_id', user.id),
+        supabase.from('notice_reads').select('notice_id').eq('user_id', user.id),
       ]);
       if (isTableMissingError(nRes.error)) {
         setMissingTable(true);
         return;
       }
       if (nRes.data) {
-        const valid = (nRes.data as NoticeRecord[]).filter((n) => isNoticeCurrentlyVisible(n));
-        setNotices(valid);
+        setNotices((nRes.data as NoticeRecord[]).filter((n) => isNoticeCurrentlyVisible(n)));
       }
       if (rRes.data) {
         setReadIds(new Set(rRes.data.map((row) => row.notice_id as string)));
@@ -70,8 +65,13 @@ export function NoticeBoardView(props: ServiceViewNavProps) {
     void load();
   }, [load]);
 
-  const markAsRead = async (item: NoticeRecord) => {
+  const openNoticeDetails = async (item: NoticeRecord) => {
     setSelected(item);
+    setSelectedAttachmentUrl(null);
+    if (item.attachment_path) {
+      const url = await openSignedServiceFile('service-public-assets', item.attachment_path);
+      if (url) setSelectedAttachmentUrl(url);
+    }
     if (!supabase || !user || readIds.has(item.id)) return;
     const { error } = await supabase
       .from('notice_reads')
@@ -104,10 +104,15 @@ export function NoticeBoardView(props: ServiceViewNavProps) {
     });
   }, [notices, category, search]);
 
+  const pinnedCount = useMemo(
+    () => notices.filter((n) => n.is_pinned || n.category === 'Important Announcements').length,
+    [notices],
+  );
+
   return (
     <ServiceShell
       title="Notice Board"
-      subtitle="Official published announcements and pinned college notices"
+      subtitle="Official published announcements, circulars, and pinned college notices"
       icon={Megaphone}
       loading={loading}
       onRefresh={() => void load()}
@@ -128,7 +133,7 @@ export function NoticeBoardView(props: ServiceViewNavProps) {
               type="search"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search notices by title, content, or department..."
+              placeholder="Search notices by title, description, or department..."
               className="w-full rounded-xl border border-border bg-surface-elevated py-2 pl-9 pr-3 text-sm text-ink focus:border-accent focus:outline-none"
             />
           </div>
@@ -145,23 +150,30 @@ export function NoticeBoardView(props: ServiceViewNavProps) {
           </select>
         </div>
 
+        {pinnedCount > 0 && category === 'All' && !search.trim() && (
+          <div className="rounded-xl border border-blue-500/30 bg-blue-500/5 px-3.5 py-2 text-xs text-blue-800 dark:text-blue-200">
+            Showing {pinnedCount} pinned / important announcement{pinnedCount === 1 ? '' : 's'} at the top.
+          </div>
+        )}
+
         {loading ? (
           <ServiceLoading label="Loading published notices..." />
         ) : filtered.length === 0 ? (
           <ServiceEmpty
             message="No published notices available"
-            hint="Only active, non-expired official notices published by administrators appear here."
+            hint="Only active, non-expired official notices published by the administrator appear here."
           />
         ) : (
           <div className="space-y-3">
             {filtered.map((item) => {
               const isRead = readIds.has(item.id);
+              const isImportant = item.is_pinned || item.category === 'Important Announcements';
               return (
                 <article
                   key={item.id}
-                  onClick={() => void markAsRead(item)}
+                  onClick={() => void openNoticeDetails(item)}
                   className={`cursor-pointer rounded-2xl border p-4 transition hover:border-accent/40 sm:p-5 ${
-                    item.is_pinned
+                    isImportant
                       ? 'border-blue-500/35 bg-blue-500/5'
                       : 'border-border bg-surface-elevated'
                   }`}
@@ -177,9 +189,7 @@ export function NoticeBoardView(props: ServiceViewNavProps) {
                       {!isRead && (
                         <span className="h-2 w-2 rounded-full bg-accent" title="Unread" aria-label="Unread notice" />
                       )}
-                      <h2 className="text-sm font-semibold text-ink sm:text-base">
-                        {item.title}
-                      </h2>
+                      <h2 className="text-sm font-semibold text-ink sm:text-base">{item.title}</h2>
                     </div>
                     <span className="rounded-full border border-border bg-surface px-2.5 py-0.5 text-[11px] font-medium text-ink-muted">
                       {item.category}
@@ -210,8 +220,12 @@ export function NoticeBoardView(props: ServiceViewNavProps) {
                           }}
                           className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
                         >
-                          <Download className="h-3 w-3" aria-hidden="true" />
-                          Attachment
+                          {isImageAttachment(item.attachment_name ?? item.attachment_path) ? (
+                            <FileText className="h-3 w-3" aria-hidden="true" />
+                          ) : (
+                            <Download className="h-3 w-3" aria-hidden="true" />
+                          )}
+                          {isImageAttachment(item.attachment_name ?? item.attachment_path) ? 'View Image' : 'Download PDF'}
                         </button>
                       )}
                     </div>
@@ -229,7 +243,10 @@ export function NoticeBoardView(props: ServiceViewNavProps) {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-[1px]"
           role="dialog"
           aria-modal="true"
-          onClick={() => setSelected(null)}
+          onClick={() => {
+            setSelected(null);
+            setSelectedAttachmentUrl(null);
+          }}
         >
           <div
             className="max-h-[85vh] w-full max-w-2xl overflow-y-auto rounded-2xl border border-border bg-surface p-6 shadow-xl"
@@ -255,25 +272,37 @@ export function NoticeBoardView(props: ServiceViewNavProps) {
               </div>
               <button
                 type="button"
-                onClick={() => setSelected(null)}
+                onClick={() => {
+                  setSelected(null);
+                  setSelectedAttachmentUrl(null);
+                }}
                 aria-label="Close notice"
                 className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-elevated hover:text-ink"
               >
                 <X className="h-4 w-4" aria-hidden="true" />
               </button>
             </div>
+
             <div className="mt-4 whitespace-pre-wrap text-sm leading-relaxed text-ink">
               {selected.content}
             </div>
+
             {selected.attachment_path && (
-              <div className="mt-5 border-t border-border pt-4">
+              <div className="mt-5 space-y-3 border-t border-border pt-4">
+                {selectedAttachmentUrl && isImageAttachment(selected.attachment_name ?? selected.attachment_path) && (
+                  <img
+                    src={selectedAttachmentUrl}
+                    alt={selected.attachment_name ?? selected.title}
+                    className="max-h-80 w-full rounded-xl border border-border object-contain bg-surface-elevated"
+                  />
+                )}
                 <button
                   type="button"
                   onClick={() => void openAttachment(selected)}
                   className="inline-flex items-center gap-2 rounded-xl bg-accent px-4 py-2 text-xs font-semibold text-white hover:bg-accent-hover"
                 >
                   <Download className="h-4 w-4" aria-hidden="true" />
-                  Open / Download {selected.attachment_name ?? 'PDF Attachment'}
+                  Open / Download {selected.attachment_name ?? 'Attachment'}
                 </button>
               </div>
             )}
