@@ -3,6 +3,7 @@ import {
   BookOpenCheck,
   Check,
   Copy,
+  Download,
   Globe,
   Image as ImageIcon,
   Info,
@@ -10,6 +11,7 @@ import {
   Loader2,
   Pause,
   Play,
+  RefreshCw,
   RotateCcw,
   Square,
   ThumbsDown,
@@ -38,6 +40,7 @@ interface MessageBubbleProps {
   onResumeSpeech?: () => void;
   onStopSpeech?: () => void;
   onReplaySpeech?: (messageId: string, text: string, langCode: string) => void;
+  onRegenerateImage?: (message: ChatMessage) => void;
 }
 
 export function MessageBubble({
@@ -55,12 +58,15 @@ export function MessageBubble({
   onResumeSpeech,
   onStopSpeech,
   onReplaySpeech,
+  onRegenerateImage,
 }: MessageBubbleProps) {
   const [selectedRating, setSelectedRating] = useState<'up' | 'down' | null>(null);
   const [showTranslateMenu, setShowTranslateMenu] = useState(false);
   const [showDownFeedbackForm, setShowDownFeedbackForm] = useState(false);
   const [downComment, setDownComment] = useState('');
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'error'>('idle');
+  const [promptCopied, setPromptCopied] = useState(false);
+  const [downloadingImage, setDownloadingImage] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
   const translateMenuRef = useRef<HTMLDivElement>(null);
 
@@ -154,6 +160,41 @@ export function MessageBubble({
   const hasCitations = Boolean(message.citations && message.citations.length > 0);
   const canShowActions = !isSystemNotice && message.status === 'answered';
   const isImageAnswer = message.sourceType === 'image';
+  const isGeneratedImage = message.sourceType === 'generated_image';
+
+  const handleDownloadGeneratedImage = async () => {
+    if (!message.imagePreviewUrl) return;
+    setDownloadingImage(true);
+    try {
+      const resp = await fetch(message.imagePreviewUrl);
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const slug = (message.generatedPrompt ?? 'campusgenie_image')
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '_')
+        .slice(0, 40) || 'image';
+      a.download = `CampusGenie_${slug}.${blob.type.includes('jpeg') ? 'jpg' : 'png'}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      window.open(message.imagePreviewUrl, '_blank', 'noopener,noreferrer');
+    } finally {
+      setDownloadingImage(false);
+    }
+  };
+
+  const handleCopyPrompt = async () => {
+    const promptText = message.generatedPrompt ?? message.content;
+    const ok = await copyTextToClipboard(promptText);
+    if (ok) {
+      setPromptCopied(true);
+      window.setTimeout(() => setPromptCopied(false), 2000);
+    }
+  };
 
   return (
     <div className="flex items-start gap-3">
@@ -180,13 +221,31 @@ export function MessageBubble({
 
       <div className="min-w-0 flex-1 space-y-2.5">
         {/* Source kind / answering mode label on every AI response */}
+        {!isSystemNotice && isGeneratedImage && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 rounded-full border border-fuchsia-500/30 bg-gradient-to-r from-blue-500/10 to-purple-500/10 px-2.5 py-0.5 text-[11px] font-medium text-purple-700 dark:text-purple-300">
+              <span aria-hidden="true">🎨</span>
+              <span>AI Generated Illustration</span>
+            </span>
+            {message.generatedStyle && (
+              <span className="rounded-full border border-border bg-surface-elevated px-2 py-0.5 text-[10px] font-medium text-ink-muted">
+                {message.generatedStyle}
+              </span>
+            )}
+            {message.generatedAspectRatio && (
+              <span className="rounded-full border border-border bg-surface-elevated px-2 py-0.5 text-[10px] text-ink-subtle">
+                {message.generatedAspectRatio}
+              </span>
+            )}
+          </div>
+        )}
         {!isSystemNotice && isImageAnswer && (
           <span className="inline-flex items-center gap-1 rounded-full border border-indigo-500/25 bg-accent-soft px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-accent">
             <ImageIcon className="h-3 w-3" aria-hidden="true" />
             Image analysis
           </span>
         )}
-        {!isSystemNotice && !isImageAnswer && (
+        {!isSystemNotice && !isImageAnswer && !isGeneratedImage && (
           <span
             className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${
               message.mode === 'closed-book'
@@ -221,6 +280,61 @@ export function MessageBubble({
             >
               {showingTranslated ? 'Show original' : `Show ${getLanguageByCode(translation.targetLang).nativeName}`}
             </button>
+          </div>
+        )}
+
+        {/* Inline AI-generated image card */}
+        {isGeneratedImage && message.imagePreviewUrl && (
+          <div className="space-y-2">
+            <div className="overflow-hidden rounded-2xl border border-border bg-surface-elevated shadow-sm">
+              <img
+                src={message.imagePreviewUrl}
+                alt={message.generatedPrompt ?? 'AI generated educational illustration'}
+                referrerPolicy="no-referrer"
+                className="max-h-[480px] w-full object-contain"
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
+              <button
+                type="button"
+                disabled={downloadingImage}
+                onClick={() => void handleDownloadGeneratedImage()}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 font-medium text-ink transition hover:border-blue-500/50 hover:text-blue-600 disabled:opacity-60 dark:hover:text-blue-400"
+              >
+                {downloadingImage ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Download className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                Download Image
+              </button>
+              {onRegenerateImage && (
+                <button
+                  type="button"
+                  onClick={() => onRegenerateImage(message)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1.5 font-medium text-ink transition hover:border-violet-500/50 hover:text-violet-600 dark:hover:text-violet-400"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  Regenerate
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void handleCopyPrompt()}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 font-medium transition ${
+                  promptCopied
+                    ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+                    : 'border-border bg-surface text-ink hover:border-accent/50 hover:text-accent'
+                }`}
+              >
+                {promptCopied ? (
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                {promptCopied ? 'Prompt Copied!' : 'Copy Prompt'}
+              </button>
+            </div>
           </div>
         )}
 

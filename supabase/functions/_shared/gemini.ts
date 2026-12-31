@@ -303,3 +303,137 @@ export async function generateWithImage(params: {
     clearTimeout(timer);
   }
 }
+
+/**
+ * Generates an actual AI image via Gemini native image generation REST API
+ * (`responseModalities: ["TEXT", "IMAGE"]`, returning `inlineData` base64 bytes).
+ * Model is configurable via `GEMINI_IMAGE_MODEL` secret.
+ */
+export async function generateImage(params: {
+  prompt: string;
+  aspectRatio?: '1:1' | '16:9' | '9:16' | '4:3' | '3:4';
+  timeoutMs?: number;
+}): Promise<{
+  mimeType: 'image/png' | 'image/jpeg' | 'image/webp';
+  base64Data: string;
+  captionText: string;
+  usage: GeminiUsage;
+}> {
+  const { apiKey } = getGeminiConfig();
+  const imageModel =
+    Deno.env.get('GEMINI_IMAGE_MODEL')?.trim() || 'gemini-2.5-flash-image';
+  const normalizedModel = imageModel.startsWith('models/')
+    ? imageModel
+    : `models/${imageModel}`;
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), params.timeoutMs ?? 60000);
+
+  try {
+    const response = await fetch(
+      `${GEMINI_BASE_URL}/${normalizedModel}:generateContent`,
+      {
+        method: 'POST',
+        signal: controller.signal,
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
+        body: JSON.stringify({
+          contents: [
+            {
+              role: 'user',
+              parts: [{ text: params.prompt }],
+            },
+          ],
+          generationConfig: {
+            responseModalities: ['TEXT', 'IMAGE'],
+            ...(params.aspectRatio
+              ? { imageConfig: { aspectRatio: params.aspectRatio } }
+              : {}),
+          },
+          safetySettings: [
+            { category: 'HARM_CATEGORY_HARASSMENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
+            { category: 'HARM_CATEGORY_HATE_SPEECH', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
+            { category: 'HARM_CATEGORY_SEXUALLY_EXPLICIT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
+            { category: 'HARM_CATEGORY_DANGEROUS_CONTENT', threshold: 'BLOCK_MEDIUM_AND_ABOVE' },
+          ],
+        }),
+      },
+    );
+
+    if (!response.ok) {
+      if (response.status === 429) {
+        throw new HttpError(
+          429,
+          'Image generation quota temporarily reached. Please try again shortly.',
+        );
+      }
+      const errText = await response.text().catch(() => '');
+      console.error('Gemini image generation error:', response.status, errText.slice(0, 300));
+      throw new HttpError(
+        502,
+        `Image generation failed (status ${response.status}). Verify GEMINI_IMAGE_MODEL is enabled on your API key.`,
+      );
+    }
+
+    const payload = (await response.json()) as {
+      candidates?: Array<{
+        content?: {
+          parts?: Array<{
+            text?: string;
+            inlineData?: { mimeType?: string; data?: string };
+            inline_data?: { mime_type?: string; data?: string };
+          }>;
+        };
+      }>;
+      usageMetadata?: {
+        promptTokenCount?: number;
+        candidatesTokenCount?: number;
+      };
+    };
+
+    const parts = payload.candidates?.[0]?.content?.parts ?? [];
+    let imageData: string | null = null;
+    let rawMime = '';
+    const captionParts: string[] = [];
+
+    for (const part of parts) {
+      if (part.text) captionParts.push(part.text.trim());
+      if (!imageData && part.inlineData?.data) {
+        imageData = part.inlineData.data;
+        rawMime = part.inlineData.mimeType ?? 'image/png';
+      } else if (!imageData && part.inline_data?.data) {
+        imageData = part.inline_data.data;
+        rawMime = part.inline_data.mime_type ?? 'image/png';
+      }
+    }
+
+    if (!imageData) {
+      throw new HttpError(
+        502,
+        'The AI model did not return an image (it may have been blocked by safety filters or the selected model does not support image output).',
+      );
+    }
+
+    const mimeType: 'image/png' | 'image/jpeg' | 'image/webp' =
+      rawMime === 'image/jpeg' || rawMime === 'image/webp' ? rawMime : 'image/png';
+
+    return {
+      mimeType,
+      base64Data: imageData,
+      captionText: captionParts.join(' ').trim(),
+      usage: {
+        inputTokens: payload.usageMetadata?.promptTokenCount ?? Math.ceil(params.prompt.length / 4),
+        outputTokens: payload.usageMetadata?.candidatesTokenCount ?? 258,
+      },
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new HttpError(504, 'Image generation timed out. Please try a simpler prompt.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}

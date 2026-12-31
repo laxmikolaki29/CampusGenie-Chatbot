@@ -82,14 +82,19 @@ export function useConversations() {
 
       return rows.map((row) => {
         const imageId = (row.image_id as string | null) ?? null;
+        const role = row.role === 'user' ? 'user' : 'assistant';
         const mode: ChatMode = row.mode === 'closed-book' ? 'closed-book' : 'rag';
         return {
           id: row.id as string,
           conversationId: row.conversation_id as string,
-          role: row.role === 'user' ? 'user' : 'assistant',
+          role,
           content: row.content as string,
           status: (row.status as AnswerStatus | null) ?? undefined,
-          sourceType: imageId ? 'image' : 'rag',
+          sourceType: imageId
+            ? role === 'assistant'
+              ? 'generated_image'
+              : 'image'
+            : 'rag',
           mode,
           citations: Array.isArray(row.citations) ? (row.citations as Citation[]) : [],
           imageId,

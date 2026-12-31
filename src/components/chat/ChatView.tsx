@@ -65,6 +65,7 @@ interface ChatViewProps {
   onCancelModelDownload?: () => void;
   onTranslate?: (message: ChatMessage, targetLanguage: string) => void;
   onToggleOriginal?: (messageId: string) => void;
+  onRegenerateImage?: (message: ChatMessage) => void;
   onOpenMobileMenu: () => void;
   isSidebarCollapsed: boolean;
   onToggleSidebarCollapse: () => void;
@@ -100,6 +101,7 @@ export function ChatView({
   onCancelModelDownload,
   onTranslate,
   onToggleOriginal,
+  onRegenerateImage,
   onOpenMobileMenu,
   isSidebarCollapsed,
   onToggleSidebarCollapse,
@@ -458,6 +460,7 @@ export function ChatView({
                 onResumeSpeech={speech.resume}
                 onStopSpeech={speech.stop}
                 onReplaySpeech={speech.replay}
+                onRegenerateImage={onRegenerateImage}
               />
             ))}
             {isSending && (

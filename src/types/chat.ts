@@ -8,7 +8,7 @@ export interface Citation {
   chunkId: string;
 }
 
-export type MessageSourceType = 'rag' | 'image';
+export type MessageSourceType = 'rag' | 'image' | 'generated_image';
 export type ChatMode = 'rag' | 'closed-book';
 
 export interface ChatMessage {
@@ -23,6 +23,9 @@ export interface ChatMessage {
   imageId?: string | null;
   imageName?: string | null;
   imagePreviewUrl?: string | null;
+  generatedPrompt?: string | null;
+  generatedStyle?: string | null;
+  generatedAspectRatio?: string | null;
   createdAt: string;
 }
 

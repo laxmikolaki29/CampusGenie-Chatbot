@@ -67,7 +67,7 @@ test('all Edge Functions enforce CORS preflight handling and requireAuth', () =>
     .map((d) => d.name)
     .sort();
 
-  assert.equal(fnDirs.length, 14, `Expected 14 Edge Functions, found ${fnDirs.length}: ${fnDirs.join(', ')}`);
+  assert.equal(fnDirs.length, 15, `Expected 15 Edge Functions, found ${fnDirs.length}: ${fnDirs.join(', ')}`);
 
   for (const fn of fnDirs) {
     const indexFile = path.join(functionsRoot, fn, 'index.ts');

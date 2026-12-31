@@ -153,9 +153,11 @@ export async function downloadConversationAsPdf(params: {
     const isUser = msg.role === 'user';
     const roleLabel = isUser
       ? 'You'
-      : msg.sourceType === 'image'
-        ? 'CampusGenie AI (Image Analysis)'
-        : 'CampusGenie AI';
+      : msg.sourceType === 'generated_image'
+        ? 'CampusGenie AI (Generated Illustration)'
+        : msg.sourceType === 'image'
+          ? 'CampusGenie AI (Image Analysis)'
+          : 'CampusGenie AI';
 
     const pillColor = isUser ? USER_BG : AI_BG;
     const roleTextColor = isUser ? BRAND_BLUE : BRAND_PURPLE;

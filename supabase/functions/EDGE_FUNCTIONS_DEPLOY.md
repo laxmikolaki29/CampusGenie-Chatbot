@@ -17,6 +17,7 @@ Run migrations in order in **Supabase Dashboard → SQL Editor**:
 8. `supabase/migrations/0008_migration_hardening_indexes.sql` *(forward-only safety hardening: `lock_timeout`/`statement_timeout`, `NOT VALID` + `VALIDATE CONSTRAINT`, FK & pending-review partial indexes, explicit table `REVOKE` from `public, anon`)*
 9. `supabase/migrations/0009_admin_usage_analytics_rpc.sql` *(admin-only aggregate analytics RPC `get_admin_usage_analytics` reusing `usage_logs`, `user_roles`, and `documents` — zero private content)*
 10. `supabase/migrations/0010_dual_mode_chat.sql` *(adds `chat_messages.mode` CHECK `('rag', 'closed-book')` and `'closed_book_chat'` usage tracking)*
+11. `supabase/migrations/0011_image_generation_telemetry.sql` *(adds `'image_gen'` usage tracking for automatic AI image generation; reuses `chat_images` and `campus-images`)*
 
 Then run `supabase/tests/rls_isolation_test.sql` (wrapped in `BEGIN ... ROLLBACK`) and confirm the `PASS` notice.
 
@@ -47,7 +48,7 @@ npx supabase secrets set \
 > Note: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, and `SUPABASE_SERVICE_ROLE_KEY` are injected automatically by Supabase Edge Functions.
 > Keep `GEMINI_EMBEDDING_DIMENSIONS` equal to the pgvector column dimension (`vector(768)` in migration `0002`).
 
-## 5. Deploy All 14 Edge Functions
+## 5. Deploy All 15 Edge Functions
 ```bash
 npx supabase functions deploy upload-document
 npx supabase functions deploy process-document
@@ -55,6 +56,7 @@ npx supabase functions deploy delete-document
 npx supabase functions deploy cleanup-temporary
 npx supabase functions deploy chat
 npx supabase functions deploy analyze-image
+npx supabase functions deploy generate-image
 npx supabase functions deploy request-document-sharing
 npx supabase functions deploy review-document
 npx supabase functions deploy admin-events

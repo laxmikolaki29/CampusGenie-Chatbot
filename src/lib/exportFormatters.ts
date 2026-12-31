@@ -1,11 +1,11 @@
-import type { ChatMessage, Citation } from '../types/chat';
+import type { ChatMessage, Citation, MessageSourceType } from '../types/chat';
 
 export interface ExportableMessage {
   role: 'user' | 'assistant';
   content: string;
   citations: Citation[];
   createdAt: string;
-  sourceType?: 'rag' | 'image';
+  sourceType?: MessageSourceType;
   imageName?: string | null;
 }
 
@@ -150,9 +150,11 @@ export function formatConversationAsTxt(params: {
     const roleLabel =
       msg.role === 'user'
         ? 'You'
-        : msg.sourceType === 'image'
-          ? 'CampusGenie AI (Image Analysis)'
-          : 'CampusGenie AI';
+        : msg.sourceType === 'generated_image'
+          ? 'CampusGenie AI (Generated Illustration)'
+          : msg.sourceType === 'image'
+            ? 'CampusGenie AI (Image Analysis)'
+            : 'CampusGenie AI';
 
     sections.push(roleLabel);
     if (msg.role === 'user' && msg.imageName) {
@@ -201,9 +203,11 @@ export function formatConversationAsMarkdown(params: {
     const heading =
       msg.role === 'user'
         ? '## You'
-        : msg.sourceType === 'image'
-          ? '## CampusGenie AI *(Image Analysis)*'
-          : '## CampusGenie AI';
+        : msg.sourceType === 'generated_image'
+          ? '## CampusGenie AI *(Generated Illustration)*'
+          : msg.sourceType === 'image'
+            ? '## CampusGenie AI *(Image Analysis)*'
+            : '## CampusGenie AI';
 
     parts.push(heading);
     parts.push('');

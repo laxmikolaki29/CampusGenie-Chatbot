@@ -1,6 +1,18 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useParams } from 'react-router-dom';
-import { Loader2, X } from 'lucide-react';
+import {
+  BookMarked,
+  Briefcase,
+  Bus,
+  CalendarRange,
+  ClipboardList,
+  FileBadge2,
+  Loader2,
+  Megaphone,
+  SearchCheck,
+  Users,
+  X,
+} from 'lucide-react';
 import { AppShell } from './components/layout/AppShell';
 import { ChatView } from './components/chat/ChatView';
 import { SettingsView } from './components/pages/SettingsView';
@@ -16,6 +28,13 @@ import { useImages } from './hooks/useImages';
 import { useLocalTranslation } from './hooks/useLocalTranslation';
 import { useTheme } from './hooks/useTheme';
 import { getSupabaseClient } from './lib/supabaseClient';
+import {
+  detectImageGenerationIntent,
+  enhanceEducationalImagePrompt,
+  type ImageAspectRatio,
+  type ImageIntentResult,
+  type ImageStyle,
+} from './lib/imageGenerationIntent';
 import type { SelectedChatImage } from './components/chat/Composer';
 import type {
   AnswerStatus,
@@ -54,6 +73,11 @@ const SmartPyqView = lazy(() =>
 const CampusEventsView = lazy(() =>
   import('./components/events/CampusEventsView').then((m) => ({
     default: m.CampusEventsView,
+  })),
+);
+const CollegeServicePage = lazy(() =>
+  import('./components/services/CollegeServicePage').then((m) => ({
+    default: m.CollegeServicePage,
   })),
 );
 
@@ -177,10 +201,10 @@ function AppContent() {
       const loaded = await history.loadMessages(id);
       // Discard stale fetch if the user switched to another conversation while loading.
       if (selectConvRequestRef.current !== requestId) return;
-      // Resolve short-lived authorized signed URLs for user messages that have an image_id
+      // Resolve short-lived authorized signed URLs for both uploaded user images and AI-generated assistant images
       const hydrated = await Promise.all(
         loaded.map(async (m) => {
-          if (m.role === 'user' && m.imageId) {
+          if (m.imageId) {
             const signedUrl = await images.getSignedImageUrl(m.imageId);
             return { ...m, imagePreviewUrl: signedUrl };
           }
@@ -378,7 +402,7 @@ function AppContent() {
   const sendGroundedQuery = async (
     content: string,
     detailLevel: 'concise' | 'detailed' = 'concise',
-  ) => {
+  ): Promise<string | null> => {
     const supabase = getSupabaseClient();
     const convId = activeConversationId ?? 'local-draft';
 
@@ -393,23 +417,23 @@ function AppContent() {
     };
     setMessages((prev) => [...prev, userMsg]);
 
-    if (!supabase || !user) {
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: makeId(),
-          conversationId: convId,
-          role: 'assistant',
-          status: 'system_notice',
-          mode: activeMode,
-          content: !supabase
-            ? 'The backend connection is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local and deploy the Edge Functions to enable answers.'
-            : 'Please sign in to ask questions in College Knowledge or General AI Mode.',
-          createdAt: new Date().toISOString(),
-        },
-      ]);
-      return;
-    }
+      if (!supabase || !user) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: makeId(),
+            conversationId: convId,
+            role: 'assistant',
+            status: 'system_notice',
+            mode: activeMode,
+            content: !supabase
+              ? 'The backend connection is not configured yet. Add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY to .env.local and deploy the Edge Functions to enable answers.'
+              : 'Please sign in to ask questions in College Knowledge or General AI Mode.',
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+        return null;
+      }
 
     setIsSending(true);
     setLoadingLabel(
@@ -470,8 +494,12 @@ function AppContent() {
             createdAt: new Date().toISOString(),
           },
         ]);
-        return;
+        return null;
       }
+
+      const resolvedConversationId = !isTemporaryChat && data.conversationId
+        ? data.conversationId
+        : activeConversationId;
 
       if (!isTemporaryChat && data.conversationId) {
         setActiveConversationId(data.conversationId);
@@ -516,9 +544,157 @@ function AppContent() {
           'en',
         );
       }
+      return resolvedConversationId;
     } finally {
       setIsSending(false);
     }
+  };
+
+  const generateInlineImage = async (
+    intent: ImageIntentResult,
+    opts?: {
+      conversationIdOverride?: string | null;
+      skipUserBubble?: boolean;
+      persistUserMessage?: boolean;
+    },
+  ) => {
+    const supabase = getSupabaseClient();
+    const convId = opts?.conversationIdOverride ?? activeConversationId ?? 'local-draft';
+    const activeMode: ChatMode = chatMode;
+
+    if (!opts?.skipUserBubble) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeId(),
+          conversationId: convId,
+          role: 'user',
+          mode: activeMode,
+          content: intent.originalMessage,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    }
+
+    if (!supabase || !user) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: makeId(),
+          conversationId: convId,
+          role: 'assistant',
+          status: 'system_notice',
+          mode: activeMode,
+          content: 'Please sign in to generate AI educational illustrations inside chat.',
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      return;
+    }
+
+    setIsSending(true);
+    setLoadingLabel('🎨 Creating your image...');
+    try {
+      const enhancedPrompt = enhanceEducationalImagePrompt(intent.prompt, intent.style);
+      const { data, error } = await supabase.functions.invoke<{
+        conversationId?: string | null;
+        messageId?: string | null;
+        imageId?: string | null;
+        signedUrl?: string | null;
+        caption?: string;
+        prompt?: string;
+        style?: ImageStyle;
+        aspectRatio?: ImageAspectRatio;
+        error?: string;
+      }>('generate-image', {
+        body: {
+          prompt: intent.prompt,
+          enhancedPrompt,
+          style: intent.style,
+          aspectRatio: intent.aspectRatio,
+          conversationId: isTemporaryChat
+            ? null
+            : (opts?.conversationIdOverride ?? activeConversationId),
+          mode: activeMode,
+          temporaryChat: isTemporaryChat,
+          tempSessionToken,
+          persistUserMessage: opts?.persistUserMessage ?? true,
+          originalMessage: intent.originalMessage,
+        },
+      });
+
+      if (error || !data || data.error || !data.signedUrl) {
+        let errText = data?.error || error?.message || '';
+        const errObj = error as { name?: string; context?: Response } | null;
+        if (errObj?.name === 'FunctionsHttpError' && errObj.context) {
+          try {
+            const parsed = (await errObj.context.clone().json()) as { error?: string };
+            if (parsed?.error) errText = parsed.error;
+          } catch {
+            // Keep default below
+          }
+        }
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: makeId(),
+            conversationId: convId,
+            role: 'assistant',
+            status: 'system_notice',
+            mode: activeMode,
+            content:
+              errText ||
+              'Could not generate the image right now. Please confirm the generate-image Edge Function is deployed and GEMINI_IMAGE_MODEL is enabled.',
+            createdAt: new Date().toISOString(),
+          },
+        ]);
+        return;
+      }
+
+      if (!isTemporaryChat && data.conversationId) {
+        setActiveConversationId(data.conversationId);
+        void history.refreshConversations();
+      }
+
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: data.messageId ?? makeId(),
+          conversationId: data.conversationId ?? convId,
+          role: 'assistant',
+          status: 'answered',
+          sourceType: 'generated_image',
+          mode: activeMode,
+          imageId: data.imageId ?? null,
+          imagePreviewUrl: data.signedUrl,
+          content: data.caption ?? `Generated illustration for: "${intent.prompt}"`,
+          generatedPrompt: data.prompt ?? intent.prompt,
+          generatedStyle: data.style ?? intent.style,
+          generatedAspectRatio: data.aspectRatio ?? intent.aspectRatio,
+          citations: [],
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+    } finally {
+      setIsSending(false);
+    }
+  };
+
+  const handleRegenerateImage = (targetMessage: ChatMessage) => {
+    const promptText = targetMessage.generatedPrompt ?? targetMessage.content;
+    const style = (targetMessage.generatedStyle as ImageStyle | null) ?? 'Educational Illustration';
+    const aspectRatio = (targetMessage.generatedAspectRatio as ImageAspectRatio | null) ?? '1:1';
+    void generateInlineImage(
+      {
+        isImageRequest: true,
+        isCombinedTextAndImage: false,
+        prompt: promptText,
+        style,
+        aspectRatio,
+        originalMessage: `Regenerate: ${promptText}`,
+      },
+      { skipUserBubble: true, persistUserMessage: false },
+    );
   };
 
   const handleSendMessage = (content: string, image?: SelectedChatImage | null) => {
@@ -526,7 +702,29 @@ function AppContent() {
       void sendImageQuery(content, image);
       return;
     }
-    void sendGroundedQuery(content, 'concise');
+
+    const intent = detectImageGenerationIntent(content);
+    if (!intent.isImageRequest) {
+      void sendGroundedQuery(content, 'concise');
+      return;
+    }
+
+    if (intent.isCombinedTextAndImage) {
+      // Combined request (e.g., "Explain the OSI model and generate its diagram."):
+      // run normal text answer first in active mode, then generate inline diagram right below it.
+      void (async () => {
+        const convId = await sendGroundedQuery(content, 'concise');
+        await generateInlineImage(intent, {
+          conversationIdOverride: convId,
+          skipUserBubble: true,
+          persistUserMessage: false,
+        });
+      })();
+      return;
+    }
+
+    // Pure image request — active RAG / Closed-Book mode is preserved untouched
+    void generateInlineImage(intent);
   };
 
   const handleExplainMore = (targetMessage: ChatMessage) => {
@@ -709,6 +907,7 @@ function AppContent() {
                   onCancelModelDownload={localTranslation.cancelLargeModelDownload}
                   onTranslate={(msg, lang) => void handleTranslate(msg, lang)}
                   onToggleOriginal={localTranslation.toggleOriginal}
+                  onRegenerateImage={handleRegenerateImage}
                   onAttachClick={handleAttachClick}
                   onOpenMobileMenu={shellControls.openMobileMenu}
                   isSidebarCollapsed={shellControls.isSidebarCollapsed}
@@ -750,6 +949,7 @@ function AppContent() {
                     onCancelModelDownload={localTranslation.cancelLargeModelDownload}
                     onTranslate={(msg, lang) => void handleTranslate(msg, lang)}
                     onToggleOriginal={localTranslation.toggleOriginal}
+                    onRegenerateImage={handleRegenerateImage}
                     onAttachClick={handleAttachClick}
                     onOpenMobileMenu={shellControls.openMobileMenu}
                     isSidebarCollapsed={shellControls.isSidebarCollapsed}
@@ -815,6 +1015,153 @@ function AppContent() {
               element={
                 <Suspense fallback={<RouteLoadingFallback />}>
                   <CampusEventsView
+                    onOpenMobileMenu={shellControls.openMobileMenu}
+                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
+                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
+                  />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/college-services/events"
+              element={
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <CampusEventsView
+                    onOpenMobileMenu={shellControls.openMobileMenu}
+                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
+                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
+                  />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/college-services/notices"
+              element={
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <CollegeServicePage
+                    title="Notice Board"
+                    description="Official campus notices, examination announcements, and departmental circulars."
+                    icon={Megaphone}
+                    onOpenMobileMenu={shellControls.openMobileMenu}
+                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
+                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
+                  />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/college-services/academic-calendar"
+              element={
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <CollegeServicePage
+                    title="Academic Calendar"
+                    description="Semester schedules, examination windows, holidays, and academic milestones."
+                    icon={CalendarRange}
+                    onOpenMobileMenu={shellControls.openMobileMenu}
+                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
+                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
+                  />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/college-services/certificate-requests"
+              element={
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <CollegeServicePage
+                    title="Certificate Requests"
+                    description="Request and track bonafide certificates, study certificates, and official letters."
+                    icon={FileBadge2}
+                    onOpenMobileMenu={shellControls.openMobileMenu}
+                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
+                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
+                  />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/college-services/complaints"
+              element={
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <CollegeServicePage
+                    title="Complaint Management"
+                    description="Submit campus or academic grievances and track their resolution status."
+                    icon={ClipboardList}
+                    onOpenMobileMenu={shellControls.openMobileMenu}
+                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
+                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
+                  />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/college-services/faculty"
+              element={
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <CollegeServicePage
+                    title="Faculty Directory"
+                    description="Browse department faculty members, designations, and office contact information."
+                    icon={Users}
+                    onOpenMobileMenu={shellControls.openMobileMenu}
+                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
+                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
+                  />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/college-services/lost-found"
+              element={
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <CollegeServicePage
+                    title="Lost & Found"
+                    description="Report misplaced belongings or browse items turned in on campus."
+                    icon={SearchCheck}
+                    onOpenMobileMenu={shellControls.openMobileMenu}
+                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
+                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
+                  />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/college-services/transport"
+              element={
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <CollegeServicePage
+                    title="Transport Information"
+                    description="College bus routes, pickup points, and daily transit timings."
+                    icon={Bus}
+                    onOpenMobileMenu={shellControls.openMobileMenu}
+                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
+                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
+                  />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/college-services/library"
+              element={
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <CollegeServicePage
+                    title="Library Services"
+                    description="Library timings, borrowing rules, catalog resources, and digital access."
+                    icon={BookMarked}
+                    onOpenMobileMenu={shellControls.openMobileMenu}
+                    isSidebarCollapsed={shellControls.isSidebarCollapsed}
+                    onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}
+                  />
+                </Suspense>
+              }
+            />
+            <Route
+              path="/college-services/placements"
+              element={
+                <Suspense fallback={<RouteLoadingFallback />}>
+                  <CollegeServicePage
+                    title="Placement & Internship"
+                    description="Campus placement drives, internship opportunities, and career guidance updates."
+                    icon={Briefcase}
                     onOpenMobileMenu={shellControls.openMobileMenu}
                     isSidebarCollapsed={shellControls.isSidebarCollapsed}
                     onToggleSidebarCollapse={shellControls.toggleSidebarCollapse}

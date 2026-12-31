@@ -198,6 +198,7 @@ export function formatRequestTypeLabel(type: string): string {
     chat: 'RAG Chat',
     closed_book_chat: 'General AI (Closed-Book)',
     image: 'Image Analysis',
+    image_gen: 'AI Image Generation',
     study: 'Smart Study',
     pyq: 'Smart PYQ',
     planner: 'Study Planner',
