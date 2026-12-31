@@ -196,3 +196,60 @@ export function statusBadgeTone(status: string): string {
   }
   return 'border-blue-500/30 bg-blue-500/10 text-blue-700 dark:text-blue-300';
 }
+
+export function formatServiceError(err: unknown, fallback = 'Operation failed.'): string {
+  if (!err) return fallback;
+  const obj = typeof err === 'object' ? (err as { code?: string; message?: string; status?: number }) : null;
+  const code = obj?.code ?? '';
+  const msg = obj?.message ?? (typeof err === 'string' ? err : '');
+
+  if (code === '42501' || /permission denied|row-level security|not authorized/i.test(msg)) {
+    return 'Permission denied. Only authenticated Admin accounts can publish or modify notices.';
+  }
+  if (code === 'PGRST301' || /jwt expired|invalid jwt|auth session missing|token has expired/i.test(msg) || obj?.status === 401) {
+    return 'Your session has expired. Please sign out and sign back in as Admin.';
+  }
+  if (code === '23514') {
+    if (/notices_category_check/i.test(msg)) {
+      return 'Database constraint mismatch for this notice category. Run supabase/migrations/0013_four_college_services.sql in Supabase SQL Editor, or choose General / Examination / Academic / Events.';
+    }
+    if (/academic_events_category_check/i.test(msg)) {
+      return 'Database constraint mismatch for this academic event category. Run supabase/migrations/0013_four_college_services.sql in Supabase SQL Editor.';
+    }
+    if (/notices_valid_dates/i.test(msg)) {
+      return 'Expiry date cannot be earlier than the publication date.';
+    }
+    return `Validation failed: ${msg}`;
+  }
+  if (code === 'PGRST204' || /could not find the '.*' column .* schema cache/i.test(msg)) {
+    return 'Database schema cache is outdated (missing column from migration 0013). Run supabase/migrations/0013_four_college_services.sql in Supabase SQL Editor to add the column and reload PostgREST schema cache.';
+  }
+  if (code === '42P01' || code === 'PGRST205') {
+    return 'Notice Board table not found. Run supabase/migrations/0012_college_services.sql and 0013_four_college_services.sql in Supabase SQL Editor.';
+  }
+  if (/failed to fetch|networkerror|load failed|network request failed/i.test(msg)) {
+    return 'Network error while connecting to Supabase. Check your internet connection and try again.';
+  }
+  return msg || fallback;
+}
+
+export function validateNoticeFields(input: {
+  title: string;
+  content: string;
+  publishAt?: string | null;
+  expiresAt?: string | null;
+}): string | null {
+  const title = input.title.trim();
+  const content = input.content.trim();
+  if (!title) return 'Notice title is required.';
+  if (title.length > 200) return 'Notice title must be 200 characters or fewer.';
+  if (!content) return 'Notice description/content is required.';
+  if (input.publishAt && input.expiresAt) {
+    const pubMs = Date.parse(input.publishAt);
+    const expMs = Date.parse(input.expiresAt);
+    if (!Number.isNaN(pubMs) && !Number.isNaN(expMs) && expMs < pubMs) {
+      return 'Expiry date cannot be earlier than the publication date.';
+    }
+  }
+  return null;
+}

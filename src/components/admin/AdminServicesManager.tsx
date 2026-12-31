@@ -1,9 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
+  AlertCircle,
   BookMarked,
   CalendarRange,
+  CheckCircle2,
   ClipboardList,
   Download,
+  Loader2,
   Megaphone,
   Pencil,
   Trash2,
@@ -15,9 +18,11 @@ import {
   COMPLAINT_CATEGORIES,
   COMPLAINT_STATUSES,
   deriveLibraryAvailabilityStatus,
+  formatServiceError,
   hasDateOverlap,
   LIBRARY_AVAILABILITY_STATUSES,
   NOTICE_CATEGORIES,
+  validateNoticeFields,
 } from '../../lib/serviceHelpers';
 import type {
   AcademicEventCategory,
@@ -82,6 +87,13 @@ export function AdminServicesManager({
   const [nPinned, setNPinned] = useState(false);
   const [nPublishNow, setNPublishNow] = useState(true);
   const [nFile, setNFile] = useState<File | null>(null);
+  const [savingNotice, setSavingNotice] = useState(false);
+  const [busyNoticeId, setBusyNoticeId] = useState<string | null>(null);
+  const [noticeFeedback, setNoticeFeedback] = useState<{
+    kind: 'success' | 'error';
+    text: string;
+  } | null>(null);
+  const noticeFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // 2. Academic Calendar state
   const [calEvents, setCalEvents] = useState<AcademicEventRecord[]>([]);
@@ -200,6 +212,11 @@ export function AdminServicesManager({
   }, [notices, calEvents, complaints, books]);
 
   // --- 1. Notice Handlers ---
+  const setNoticeStatus = (kind: 'success' | 'error', text: string) => {
+    setNoticeFeedback({ kind, text });
+    onNotify(text);
+  };
+
   const resetNoticeForm = () => {
     setEditingNoticeId(null);
     setNTitle('');
@@ -211,53 +228,215 @@ export function AdminServicesManager({
     setNPinned(false);
     setNPublishNow(true);
     setNFile(null);
+    if (noticeFileInputRef.current) noticeFileInputRef.current.value = '';
   };
 
   const saveNotice = async (e: FormEvent) => {
     e.preventDefault();
-    if (!supabase || !user) return;
-    if (nPublishAt && nExpires && Date.parse(nExpires) < Date.parse(nPublishAt)) {
-      return onNotify('Expiry date cannot be earlier than publication date.');
+    if (savingNotice) return;
+    if (!supabase) {
+      return setNoticeStatus('error', 'Supabase client is not configured.');
+    }
+    if (!user) {
+      return setNoticeStatus('error', 'Your session has expired. Please sign in as Admin.');
     }
 
-    let attachmentPath: string | undefined;
-    let attachmentName: string | undefined;
-    if (nFile) {
-      const up = await uploadServiceAttachment({
-        bucket: 'service-public-assets',
-        ownerId: user.id,
-        folder: 'notices',
-        file: nFile,
-        allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp'],
-      });
-      if ('error' in up) return onNotify(up.error);
-      attachmentPath = up.path;
-      attachmentName = up.name;
+    const validationError = validateNoticeFields({
+      title: nTitle,
+      content: nContent,
+      publishAt: nPublishAt || null,
+      expiresAt: nExpires || null,
+    });
+    if (validationError) {
+      return setNoticeStatus('error', validationError);
     }
 
-    const payload: Record<string, unknown> = {
-      title: nTitle.trim(),
-      content: nContent.trim(),
-      category: nCat,
-      department_target: nDept.trim() || 'All',
-      is_pinned: nPinned,
-      status: nPublishNow ? 'published' : 'draft',
-      publish_at: nPublishAt ? new Date(nPublishAt).toISOString() : new Date().toISOString(),
-      expires_at: nExpires ? new Date(nExpires).toISOString() : null,
-    };
-    if (attachmentPath) {
-      payload.attachment_path = attachmentPath;
-      payload.attachment_name = attachmentName;
+    setSavingNotice(true);
+    setNoticeFeedback(null);
+    try {
+      const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+      if (sessionErr || !sessionData.session) {
+        return setNoticeStatus('error', 'Your session has expired. Please sign in again as Admin.');
+      }
+
+      let attachmentPath: string | undefined;
+      let attachmentName: string | undefined;
+      if (nFile) {
+        const up = await uploadServiceAttachment({
+          bucket: 'service-public-assets',
+          ownerId: user.id,
+          folder: 'notices',
+          file: nFile,
+          allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png', 'webp'],
+        });
+        if ('error' in up) return setNoticeStatus('error', up.error);
+        attachmentPath = up.path;
+        attachmentName = up.name;
+      }
+
+      const targetStatus = nPublishNow ? 'published' : 'draft';
+      const nowIso = new Date().toISOString();
+      const publishIso = nPublishAt ? new Date(nPublishAt).toISOString() : nowIso;
+      const expiresIso = nExpires ? new Date(nExpires).toISOString() : null;
+
+      const payload: Record<string, unknown> = {
+        title: nTitle.trim(),
+        content: nContent.trim(),
+        category: nCat,
+        department_target: nDept.trim() || 'All',
+        is_pinned: nPinned,
+        status: targetStatus,
+        publish_at: publishIso,
+        expires_at: expiresIso,
+      };
+      if (attachmentPath) {
+        payload.attachment_path = attachmentPath;
+        payload.attachment_name = attachmentName;
+      }
+
+      const { data: savedRow, error } = editingNoticeId
+        ? await supabase
+            .from('notices')
+            .update(payload)
+            .eq('id', editingNoticeId)
+            .select('*')
+            .maybeSingle()
+        : await supabase
+            .from('notices')
+            .insert({ ...payload, created_by: user.id })
+            .select('*')
+            .maybeSingle();
+
+      if (error) {
+        return setNoticeStatus('error', formatServiceError(error, 'Could not save notice.'));
+      }
+      if (!savedRow) {
+        return setNoticeStatus(
+          'error',
+          'No notice record was saved. Confirm your account has Admin privileges and try again.',
+        );
+      }
+
+      const expiredWarning =
+        targetStatus === 'published' && expiresIso && Date.parse(expiresIso) <= Date.now()
+          ? ' Note: Its expiry date is already in the past, so students will not see it until you extend it.'
+          : '';
+      setNoticeStatus(
+        'success',
+        editingNoticeId
+          ? `Notice updated${targetStatus === 'published' ? ' and published' : ''}.${expiredWarning}`
+          : targetStatus === 'published'
+            ? `Notice published successfully and is now visible to students.${expiredWarning}`
+            : 'Notice saved as draft (hidden from students until published).',
+      );
+      resetNoticeForm();
+      await loadAll(true);
+    } catch (err) {
+      setNoticeStatus('error', formatServiceError(err, 'Unexpected error while saving notice.'));
+    } finally {
+      setSavingNotice(false);
+    }
+  };
+
+  const toggleNoticePublish = async (n: NoticeRecord) => {
+    if (busyNoticeId) return;
+    if (!supabase || !user) {
+      return setNoticeStatus('error', 'Your session has expired. Please sign in as Admin.');
     }
 
-    const { error } = editingNoticeId
-      ? await supabase.from('notices').update(payload).eq('id', editingNoticeId)
-      : await supabase.from('notices').insert({ ...payload, created_by: user.id });
+    const nextStatus = n.status === 'published' ? 'unpublished' : 'published';
+    if (nextStatus === 'published') {
+      const err = validateNoticeFields({ title: n.title, content: n.content });
+      if (err) return setNoticeStatus('error', err);
+    }
 
-    if (error) return onNotify(error.message);
-    onNotify(editingNoticeId ? 'Notice updated.' : nPublishNow ? 'Notice published.' : 'Notice saved as draft.');
-    resetNoticeForm();
-    await loadAll(true);
+    setBusyNoticeId(n.id);
+    setNoticeFeedback(null);
+    try {
+      const { data: sessionData, error: sessionErr } = await supabase.auth.getSession();
+      if (sessionErr || !sessionData.session) {
+        return setNoticeStatus('error', 'Your session has expired. Please sign in again as Admin.');
+      }
+
+      const patch: Record<string, unknown> = { status: nextStatus };
+      if (nextStatus === 'published') {
+        // Ensure publication timestamp reflects the actual publish action if missing or scheduled in future
+        if (!n.publish_at || Date.parse(n.publish_at) > Date.now()) {
+          patch.publish_at = new Date().toISOString();
+        }
+      }
+
+      const { data: updated, error } = await supabase
+        .from('notices')
+        .update(patch)
+        .eq('id', n.id)
+        .select('*')
+        .maybeSingle();
+
+      if (error) {
+        return setNoticeStatus('error', formatServiceError(error, 'Could not update notice status.'));
+      }
+      if (!updated) {
+        return setNoticeStatus(
+          'error',
+          'Notice could not be updated. Confirm you are signed in as an Admin.',
+        );
+      }
+
+      const expiredWarning =
+        nextStatus === 'published' && n.expires_at && Date.parse(n.expires_at) <= Date.now()
+          ? ' Note: This notice has an expired date — edit it to make it visible to students.'
+          : '';
+      setNoticeStatus(
+        'success',
+        nextStatus === 'published'
+          ? `Notice "${n.title}" published successfully.${expiredWarning}`
+          : `Notice "${n.title}" unpublished and hidden from students.`,
+      );
+      await loadAll(true);
+    } catch (err) {
+      setNoticeStatus('error', formatServiceError(err, 'Network error while updating notice.'));
+    } finally {
+      setBusyNoticeId(null);
+    }
+  };
+
+  const toggleNoticePin = async (n: NoticeRecord) => {
+    if (busyNoticeId || !supabase) return;
+    setBusyNoticeId(n.id);
+    try {
+      const { data: updated, error } = await supabase
+        .from('notices')
+        .update({ is_pinned: !n.is_pinned })
+        .eq('id', n.id)
+        .select('id, is_pinned')
+        .maybeSingle();
+      if (error) return setNoticeStatus('error', formatServiceError(error, 'Could not update pin state.'));
+      if (!updated) return setNoticeStatus('error', 'Permission denied while updating notice.');
+      setNoticeStatus('success', updated.is_pinned ? 'Notice pinned to top.' : 'Notice unpinned.');
+      await loadAll();
+    } catch (err) {
+      setNoticeStatus('error', formatServiceError(err, 'Network error while updating pin state.'));
+    } finally {
+      setBusyNoticeId(null);
+    }
+  };
+
+  const deleteNotice = async (n: NoticeRecord) => {
+    if (busyNoticeId || !supabase) return;
+    if (!window.confirm(`Delete "${n.title}" permanently?`)) return;
+    setBusyNoticeId(n.id);
+    try {
+      const { error } = await supabase.from('notices').delete().eq('id', n.id);
+      if (error) return setNoticeStatus('error', formatServiceError(error, 'Could not delete notice.'));
+      if (editingNoticeId === n.id) resetNoticeForm();
+      setNoticeStatus('success', 'Notice deleted.');
+      await loadAll(true);
+    } catch (err) {
+      setNoticeStatus('error', formatServiceError(err, 'Network error while deleting notice.'));
+    } finally {
+      setBusyNoticeId(null);
+    }
   };
 
   const startEditNotice = (n: NoticeRecord) => {
@@ -538,81 +717,147 @@ export function AdminServicesManager({
 
       {/* 1. NOTICE MANAGEMENT */}
       {subTab === 'notices' && (
-        <div className="grid gap-4 lg:grid-cols-5">
-          <form onSubmit={(e) => void saveNotice(e)} className="space-y-2.5 rounded-2xl border border-border bg-surface p-4 lg:col-span-2">
-            <h3 className="text-sm font-semibold text-ink">
-              {editingNoticeId ? 'Edit Notice' : 'Create Notice'}
-            </h3>
-            <input required value={nTitle} onChange={(e) => setNTitle(e.target.value)} placeholder="Notice title" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
-            <textarea required rows={3} value={nContent} onChange={(e) => setNContent(e.target.value)} placeholder="Notice description..." className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
-            <div className="grid grid-cols-2 gap-2">
-              <select value={nCat} onChange={(e) => setNCat(e.target.value as NoticeCategory)} aria-label="Notice category" className="rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink">
-                {NOTICE_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
-              </select>
-              <input value={nDept} onChange={(e) => setNDept(e.target.value)} placeholder="Department (All)" className="rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink" />
-            </div>
-            <label className="block text-[10px] text-ink-subtle">Publication Date (optional, defaults to now)</label>
-            <input type="datetime-local" value={nPublishAt} onChange={(e) => setNPublishAt(e.target.value)} className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
-            <label className="block text-[10px] text-ink-subtle">Expiry Date (optional)</label>
-            <input type="datetime-local" value={nExpires} onChange={(e) => setNExpires(e.target.value)} className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
-            <div className="flex flex-wrap gap-4 text-xs text-ink-muted">
-              <label className="flex items-center gap-1.5">
-                <input type="checkbox" checked={nPinned} onChange={(e) => setNPinned(e.target.checked)} />
-                Pin notice
-              </label>
-              <label className="flex items-center gap-1.5">
-                <input type="checkbox" checked={nPublishNow} onChange={(e) => setNPublishNow(e.target.checked)} />
-                Publish immediately
-              </label>
-            </div>
-            <label className="block text-[10px] text-ink-subtle">Attach PDF or Image (optional)</label>
-            <input type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => setNFile(e.target.files?.[0] ?? null)} className="w-full text-[11px] text-ink-muted" />
-            <div className="flex gap-2">
-              <button type="submit" className="flex-1 rounded-xl bg-accent py-2 text-xs font-semibold text-white hover:bg-accent-hover">
-                {editingNoticeId ? 'Save Changes' : nPublishNow ? 'Publish Notice' : 'Save Draft'}
+        <div className="space-y-3">
+          {noticeFeedback && (
+            <div
+              role={noticeFeedback.kind === 'error' ? 'alert' : 'status'}
+              className={`flex items-start justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-xs ${
+                noticeFeedback.kind === 'success'
+                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200'
+                  : 'border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300'
+              }`}
+            >
+              <span className="flex items-start gap-2">
+                {noticeFeedback.kind === 'success' ? (
+                  <CheckCircle2 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                ) : (
+                  <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>{noticeFeedback.text}</span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setNoticeFeedback(null)}
+                className="shrink-0 font-medium opacity-80 hover:opacity-100"
+              >
+                Dismiss
               </button>
-              {editingNoticeId && (
-                <button type="button" onClick={resetNoticeForm} className="rounded-xl border border-border px-3 py-2 text-xs text-ink-muted">
-                  Cancel
-                </button>
-              )}
             </div>
-          </form>
+          )}
 
-          <div className="space-y-2 lg:col-span-3">
-            {notices.length === 0 ? <ServiceEmpty message="No notices created yet" /> : notices.map((n) => (
-              <div key={n.id} className="rounded-2xl border border-border bg-surface p-3.5 text-xs">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <p className="font-semibold text-ink">{n.is_pinned ? '📌 ' : ''}{n.title}</p>
-                    <p className="text-ink-subtle">
-                      {n.category} · Published {new Date(n.publish_at).toLocaleDateString()}
-                      {n.expires_at ? ` · Expires ${new Date(n.expires_at).toLocaleDateString()}` : ''}
-                    </p>
-                  </div>
-                  <StatusPill status={n.status} />
-                </div>
-                <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
-                  <button type="button" onClick={() => startEditNotice(n)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] hover:text-ink">
-                    <Pencil className="h-3 w-3" aria-hidden="true" />Edit
-                  </button>
-                  <button type="button" onClick={async () => { const { error } = await supabase!.from('notices').update({ is_pinned: !n.is_pinned }).eq('id', n.id); if (error) return onNotify(error.message); void loadAll(); }} className="rounded-lg border border-border px-2 py-1 text-[11px]">
-                    {n.is_pinned ? 'Unpin' : 'Pin'}
-                  </button>
-                  <button type="button" onClick={async () => { const next = n.status === 'published' ? 'unpublished' : 'published'; const { error } = await supabase!.from('notices').update({ status: next }).eq('id', n.id); if (error) return onNotify(error.message); onNotify(`Notice ${next}.`); void loadAll(true); }} className="rounded-lg border border-border px-2 py-1 text-[11px]">
-                    {n.status === 'published' ? 'Unpublish' : 'Publish'}
-                  </button>
-                  {n.attachment_path && (
-                    <button type="button" onClick={async () => { const url = await openSignedServiceFile('service-public-assets', n.attachment_path!); if (url) window.open(url, '_blank', 'noopener,noreferrer'); }} className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] text-accent">
-                      <Download className="h-3 w-3" aria-hidden="true" />Attachment
-                    </button>
-                  )}
-                  <button type="button" onClick={async () => { if (!window.confirm(`Delete "${n.title}"?`)) return; const { error } = await supabase!.from('notices').delete().eq('id', n.id); if (error) return onNotify(error.message); onNotify('Notice deleted.'); void loadAll(true); }} className="rounded-lg p-1 text-rose-600 hover:bg-rose-500/10" aria-label={`Delete ${n.title}`}>
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                  </button>
-                </div>
+          <div className="grid gap-4 lg:grid-cols-5">
+            <form onSubmit={(e) => void saveNotice(e)} className="space-y-2.5 rounded-2xl border border-border bg-surface p-4 lg:col-span-2">
+              <h3 className="text-sm font-semibold text-ink">
+                {editingNoticeId ? 'Edit Notice' : 'Create Notice'}
+              </h3>
+              <input required value={nTitle} onChange={(e) => setNTitle(e.target.value)} placeholder="Notice title" className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
+              <textarea required rows={3} value={nContent} onChange={(e) => setNContent(e.target.value)} placeholder="Notice description..." className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
+              <div className="grid grid-cols-2 gap-2">
+                <select value={nCat} onChange={(e) => setNCat(e.target.value as NoticeCategory)} aria-label="Notice category" className="rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink">
+                  {NOTICE_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
+                </select>
+                <input value={nDept} onChange={(e) => setNDept(e.target.value)} placeholder="Department (All)" className="rounded-xl border border-border bg-surface-elevated px-2.5 py-2 text-xs text-ink" />
               </div>
-            ))}
+              <label className="block text-[10px] text-ink-subtle">Publication Date (optional, defaults to now)</label>
+              <input type="datetime-local" value={nPublishAt} onChange={(e) => setNPublishAt(e.target.value)} className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
+              <label className="block text-[10px] text-ink-subtle">Expiry Date (optional)</label>
+              <input type="datetime-local" value={nExpires} onChange={(e) => setNExpires(e.target.value)} className="w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-ink" />
+              <div className="flex flex-wrap gap-4 text-xs text-ink-muted">
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={nPinned} onChange={(e) => setNPinned(e.target.checked)} />
+                  Pin notice
+                </label>
+                <label className="flex items-center gap-1.5">
+                  <input type="checkbox" checked={nPublishNow} onChange={(e) => setNPublishNow(e.target.checked)} />
+                  Publish immediately
+                </label>
+              </div>
+              <label className="block text-[10px] text-ink-subtle">Attach PDF or Image (optional)</label>
+              <input ref={noticeFileInputRef} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp" onChange={(e) => setNFile(e.target.files?.[0] ?? null)} className="w-full text-[11px] text-ink-muted" />
+              <div className="flex gap-2">
+                <button
+                  type="submit"
+                  disabled={savingNotice}
+                  className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-xl bg-accent py-2 text-xs font-semibold text-white hover:bg-accent-hover disabled:opacity-60"
+                >
+                  {savingNotice && <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />}
+                  {savingNotice
+                    ? nPublishNow
+                      ? 'Publishing...'
+                      : 'Saving...'
+                    : editingNoticeId
+                      ? nPublishNow
+                        ? 'Save & Publish'
+                        : 'Save Changes'
+                      : nPublishNow
+                        ? 'Publish Notice'
+                        : 'Save Draft'}
+                </button>
+                {editingNoticeId && (
+                  <button type="button" onClick={resetNoticeForm} disabled={savingNotice} className="rounded-xl border border-border px-3 py-2 text-xs text-ink-muted">
+                    Cancel
+                  </button>
+                )}
+              </div>
+            </form>
+
+            <div className="space-y-2 lg:col-span-3">
+              {notices.length === 0 ? <ServiceEmpty message="No notices created yet" /> : notices.map((n) => {
+                const isBusy = busyNoticeId === n.id;
+                const isPublished = n.status === 'published';
+                return (
+                  <div key={n.id} className="rounded-2xl border border-border bg-surface p-3.5 text-xs">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-ink">{n.is_pinned ? '📌 ' : ''}{n.title}</p>
+                        <p className="text-ink-subtle">
+                          {n.category} · {isPublished ? 'Published' : 'Created'} {new Date(n.publish_at).toLocaleDateString()}
+                          {n.expires_at ? ` · Expires ${new Date(n.expires_at).toLocaleDateString()}` : ''}
+                        </p>
+                      </div>
+                      <StatusPill status={n.status} />
+                    </div>
+                    <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                      <button type="button" disabled={isBusy} onClick={() => startEditNotice(n)} className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] hover:text-ink disabled:opacity-50">
+                        <Pencil className="h-3 w-3" aria-hidden="true" />Edit
+                      </button>
+                      <button type="button" disabled={isBusy} onClick={() => void toggleNoticePin(n)} className="rounded-lg border border-border px-2 py-1 text-[11px] disabled:opacity-50">
+                        {n.is_pinned ? 'Unpin' : 'Pin'}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void toggleNoticePublish(n)}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition disabled:opacity-50 ${
+                          isPublished
+                            ? 'border border-amber-500/40 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20 dark:text-amber-300'
+                            : 'bg-emerald-600 text-white hover:bg-emerald-700'
+                        }`}
+                      >
+                        {isBusy && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                        {isPublished ? 'Unpublish' : 'Publish Notice'}
+                      </button>
+                      {n.attachment_path && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const url = await openSignedServiceFile('service-public-assets', n.attachment_path!);
+                            if (!url) return setNoticeStatus('error', 'Could not open attachment. Try refreshing.');
+                            window.open(url, '_blank', 'noopener,noreferrer');
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-border px-2 py-1 text-[11px] text-accent"
+                        >
+                          <Download className="h-3 w-3" aria-hidden="true" />Attachment
+                        </button>
+                      )}
+                      <button type="button" disabled={isBusy} onClick={() => void deleteNotice(n)} className="rounded-lg p-1 text-rose-600 hover:bg-rose-500/10 disabled:opacity-50" aria-label={`Delete ${n.title}`}>
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}

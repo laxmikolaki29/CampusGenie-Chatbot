@@ -9,6 +9,7 @@ import {
   COMPLAINT_STATUSES,
   deriveLibraryAvailabilityStatus,
   escapeCsvCell,
+  formatServiceError,
   hasDateOverlap,
   isNoticeCurrentlyVisible,
   LIBRARY_AVAILABILITY_STATUSES,
@@ -16,6 +17,7 @@ import {
   NOTICE_CATEGORIES,
   sanitizeServiceFileName,
   statusBadgeTone,
+  validateNoticeFields,
   validateServiceUploadFile,
 } from '../../src/lib/serviceHelpers.ts';
 
@@ -174,4 +176,27 @@ test('0013_four_college_services.sql is forward-only, data-safe, and enforces ad
   assert.match(sql, /revoke\s+all\s+on\s+function\s+public\.get_college_services_overview_stats\(\)\s+from\s+public,\s*anon/i);
   assert.match(sql, /not\s+valid/i);
   assert.match(sql, /validate\s+constraint/i);
+});
+
+test('validateNoticeFields and formatServiceError handle validation, RLS, auth, constraint, and network errors', () => {
+  assert.match(validateNoticeFields({ title: '   ', content: 'Body' }) ?? '', /title/i);
+  assert.match(validateNoticeFields({ title: 'Exam', content: '   ' }) ?? '', /content/i);
+  assert.match(
+    validateNoticeFields({
+      title: 'Exam',
+      content: 'Details',
+      publishAt: '2026-06-20T10:00:00Z',
+      expiresAt: '2026-06-10T10:00:00Z',
+    }) ?? '',
+    /expiry/i,
+  );
+  assert.equal(validateNoticeFields({ title: 'Exam', content: 'Details' }), null);
+
+  assert.match(formatServiceError({ code: '42501', message: 'permission denied' }), /admin/i);
+  assert.match(formatServiceError({ code: 'PGRST301', message: 'JWT expired' }), /session/i);
+  assert.match(
+    formatServiceError({ code: '23514', message: 'violates check constraint "notices_category_check"' }),
+    /0013_four_college_services\.sql/i,
+  );
+  assert.match(formatServiceError({ message: 'TypeError: Failed to fetch' }), /network/i);
 });

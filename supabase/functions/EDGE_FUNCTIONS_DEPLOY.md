@@ -20,10 +20,11 @@ Run migrations in order in **Supabase Dashboard → SQL Editor**:
 11. `supabase/migrations/0011_image_generation_telemetry.sql` *(adds `'image_gen'` usage tracking for automatic AI image generation; reuses `chat_images` and `campus-images`)*
 12. `supabase/migrations/0012_college_services.sql` *(deployed live — tables, RLS, triggers, atomic `register_for_event`, in-app `notifications`, and private buckets `service-public-assets` & `service-private-docs`)*
 13. `supabase/migrations/0013_four_college_services.sql` *(forward-only, data-safe update aligning constraints for the 4 active College Services + `rejection_reason` + Library `availability_status`/`borrowing_guidelines`/`resources` + admin-only `get_college_services_overview_stats()` RPC)*
+14. `supabase/migrations/0014_analytics_admin_student_only.sql` *(forward-only update to `get_admin_usage_analytics()` classifying strictly Admin vs Student and counting `closed_book_chat` queries)*
 
 Then run `supabase/tests/rls_isolation_test.sql` (wrapped in `BEGIN ... ROLLBACK`) and confirm the `PASS` notice.
 
-Paired rollback scripts live in `supabase/rollbacks/` (`0004_down.sql`–`0013_down.sql`), kept outside `supabase/migrations/` so the CLI never auto-runs them.
+Paired rollback scripts live in `supabase/rollbacks/` (`0004_down.sql`–`0014_down.sql`), kept outside `supabase/migrations/` so the CLI never auto-runs them.
 
 ## 2. Verify Current Gemini Models
 Before setting secrets, verify which model IDs are active on your Google AI Studio key:

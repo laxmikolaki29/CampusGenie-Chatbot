@@ -277,3 +277,6 @@ create index if not exists idx_academic_events_published_end
   where status = 'published';
 
 commit;
+
+-- Immediately refresh PostgREST schema cache so new columns & RPCs are visible
+notify pgrst, 'reload schema';

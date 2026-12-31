@@ -102,6 +102,7 @@ export function CompactDailyUsageChart({
   const hasAnyActivity = timeline.some((d) => d.queries > 0 || d.requests > 0);
   const activeRangeLabel =
     DATE_RANGE_OPTIONS.find((o) => o.key === dateRange)?.label ?? 'All Time';
+  const totalQueries = analytics?.summary.total_queries ?? 0;
 
   return (
     <section className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
@@ -111,7 +112,13 @@ export function CompactDailyUsageChart({
             Daily Chatbot Query Trend
           </h2>
           <p className="mt-0.5 text-xs text-ink-muted">
-            Aggregate queries ({activeRangeLabel}) from live usage records — no private chat content.
+            {analytics ? (
+              <>
+                <strong className="font-semibold text-ink">{totalQueries.toLocaleString()}</strong> total queries ({activeRangeLabel}) from live usage records — no private chat content.
+              </>
+            ) : (
+              <>Aggregate queries ({activeRangeLabel}) from live usage records — no private chat content.</>
+            )}
           </p>
         </div>
         <button
@@ -403,11 +410,11 @@ export function AggregateUsageSection({
             </div>
           </div>
 
-          {/* 2. Interactive Bar Graph: Students vs Faculty Usage */}
+          {/* 2. Interactive Bar Graph: Admin vs Student Usage */}
           <div className="rounded-2xl border border-border bg-surface p-4 sm:p-5">
-            <h3 className="text-sm font-semibold text-ink">Usage by Role (Students vs Faculty)</h3>
+            <h3 className="text-sm font-semibold text-ink">Usage by Role (Admin vs Student)</h3>
             <p className="mt-0.5 text-xs text-ink-muted">
-              Aggregate comparison across roles — individual users are never identified.
+              Aggregate comparison across Admin and Student accounts — individual users are never identified.
             </p>
             <div className="mt-4">
               {!hasRoleActivity ? (

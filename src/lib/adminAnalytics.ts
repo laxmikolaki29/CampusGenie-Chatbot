@@ -158,39 +158,43 @@ export function fillDailyTimeline(
 }
 
 /**
- * Ensures Student and Faculty role buckets are always represented cleanly in the
- * comparison bar chart (zero if no usage logged — never fake counts).
+ * Ensures ONLY Admin and Student role buckets appear in the comparison bar chart
+ * (zero if no usage logged — never fake counts). Any non-admin role row returned
+ * by an older DB RPC is cleanly folded into Student so only two roles exist.
  */
 export function normalizeRoleComparison(roles: RoleUsagePoint[]): RoleUsagePoint[] {
-  const byRole = new Map<string, RoleUsagePoint>();
-  for (const row of roles) {
-    const key = row.role.toLowerCase();
-    byRole.set(key, {
-      role: key,
-      requests: Number(row.requests) || 0,
-      queries: Number(row.queries) || 0,
-      active_users: Number(row.active_users) || 0,
-      input_tokens: Number(row.input_tokens) || 0,
-      output_tokens: Number(row.output_tokens) || 0,
-      total_tokens: Number(row.total_tokens) || 0,
-    });
-  }
-
-  const orderedKeys = ['student', 'faculty'];
-  if (byRole.has('admin')) orderedKeys.push('admin');
-
-  return orderedKeys.map((role) => ({
-    ...(byRole.get(role) ?? {
-      role,
+  const totals: Record<'admin' | 'student', RoleUsagePoint> = {
+    admin: {
+      role: 'Admin',
       requests: 0,
       queries: 0,
       active_users: 0,
       input_tokens: 0,
       output_tokens: 0,
       total_tokens: 0,
-    }),
-    role: role.charAt(0).toUpperCase() + role.slice(1),
-  }));
+    },
+    student: {
+      role: 'Student',
+      requests: 0,
+      queries: 0,
+      active_users: 0,
+      input_tokens: 0,
+      output_tokens: 0,
+      total_tokens: 0,
+    },
+  };
+
+  for (const row of roles) {
+    const targetKey = row.role.toLowerCase() === 'admin' ? 'admin' : 'student';
+    totals[targetKey].requests += Number(row.requests) || 0;
+    totals[targetKey].queries += Number(row.queries) || 0;
+    totals[targetKey].active_users += Number(row.active_users) || 0;
+    totals[targetKey].input_tokens += Number(row.input_tokens) || 0;
+    totals[targetKey].output_tokens += Number(row.output_tokens) || 0;
+    totals[targetKey].total_tokens += Number(row.total_tokens) || 0;
+  }
+
+  return [totals.admin, totals.student];
 }
 
 export function formatRequestTypeLabel(type: string): string {

@@ -52,7 +52,7 @@ test('fillDailyTimeline preserves real DB counts and fills missing days with str
   assert.deepEqual(fillDailyTimeline([], 'all', FIXED_NOW), []);
 });
 
-test('normalizeRoleComparison always keeps Student and Faculty buckets cleanly without fake values', () => {
+test('normalizeRoleComparison outputs ONLY Admin and Student buckets without fake values', () => {
   const normalized = normalizeRoleComparison([
     {
       role: 'student',
@@ -63,12 +63,41 @@ test('normalizeRoleComparison always keeps Student and Faculty buckets cleanly w
       output_tokens: 1200,
       total_tokens: 5200,
     },
+    {
+      role: 'admin',
+      requests: 6,
+      queries: 4,
+      active_users: 1,
+      input_tokens: 800,
+      output_tokens: 300,
+      total_tokens: 1100,
+    },
   ]);
-  assert.equal(normalized.length, 2);
-  assert.equal(normalized[0].role, 'Student');
-  assert.equal(normalized[0].requests, 20);
-  assert.equal(normalized[1].role, 'Faculty');
-  assert.equal(normalized[1].requests, 0);
+  assert.deepEqual(
+    normalized.map((r) => r.role),
+    ['Admin', 'Student'],
+  );
+  assert.equal(normalized[0].requests, 6);
+  assert.equal(normalized[1].requests, 20);
+
+  // Any legacy non-admin role row folds into Student (never creates a Faculty bucket)
+  const folded = normalizeRoleComparison([
+    {
+      role: 'faculty',
+      requests: 3,
+      queries: 2,
+      active_users: 1,
+      input_tokens: 500,
+      output_tokens: 200,
+      total_tokens: 700,
+    },
+  ]);
+  assert.deepEqual(
+    folded.map((r) => r.role),
+    ['Admin', 'Student'],
+  );
+  assert.equal(folded[0].requests, 0);
+  assert.equal(folded[1].requests, 3);
 });
 
 test('parseAdminUsageAnalytics and formatters handle empty/null safely', () => {
@@ -97,4 +126,23 @@ test('migration 0009 enforces admin-only guard, privacy, no email/content exposu
     true,
     'Missing rollback script 0009_down.sql',
   );
+});
+
+test('migration 0014 classifies only admin/student, includes closed_book_chat, and UI has zero Faculty labels', () => {
+  const sql = fs.readFileSync(
+    path.resolve('supabase/migrations/0014_analytics_admin_student_only.sql'),
+    'utf8',
+  );
+  const codeOnly = sql.replace(/--.*$/gm, '');
+  assert.equal(/faculty/i.test(codeOnly), false, '0014 must not reference faculty role');
+  assert.match(sql, /closed_book_chat/i);
+  assert.match(sql, /is_admin\(auth\.uid\(\)\)/i);
+  assert.match(sql, /revoke\s+all\s+on\s+function\s+public\.get_admin_usage_analytics/i);
+
+  const charts = fs.readFileSync(
+    path.resolve('src/components/admin/AggregateUsageCharts.tsx'),
+    'utf8',
+  );
+  assert.equal(/faculty/i.test(charts), false, 'AggregateUsageCharts must not mention Faculty');
+  assert.match(charts, /Admin vs Student/i);
 });
